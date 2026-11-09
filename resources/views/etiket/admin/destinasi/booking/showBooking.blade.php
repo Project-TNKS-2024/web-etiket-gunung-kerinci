@@ -79,7 +79,7 @@
                         <td>Destinasi</td>
                      </tr>
                      <tr>
-                        <td>{{ $booking->pendakis->first()?->biodata?->fullName ?? 'Belum diisi' }}</td>
+                        <td>{{ $booking->ketuaPendaki()?->biodata?->fullName ?? 'Belum diisi' }}</td>
                         <td>
                            {{$booking->destinasi->nama}}
                         </td>

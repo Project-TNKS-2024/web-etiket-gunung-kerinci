@@ -55,7 +55,7 @@
                         <tr>
                            <td>Nama Ketua</td>
                            <td>:</td>
-                           <td>{{ $booking->pendakis->first()?->biodata?->fullName ?? 'Belum diisi' }}</td>
+                           <td>{{ $booking->ketuaPendaki()?->biodata?->fullName ?? 'Belum diisi' }}</td>
                         </tr>
                         <tr>
                            <td>Gate Masuk</td>

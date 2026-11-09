@@ -321,6 +321,7 @@ class BookingController extends Controller
         $validator = Validator::make($request->all(), [
             'id_booking' => 'required|uuid',
             'action' => 'required|in:next,save',
+            'ketua_pendaki_id' => 'nullable|uuid',
             'barangWajib' => 'required_if:action,next|boolean',
             'formulir' => 'required|array',
             'formulir.*.id_pendaki' => 'required|uuid',
@@ -341,6 +342,20 @@ class BookingController extends Controller
 
         try {
             DB::transaction(function () use ($request, $booking) {
+                $booking = gk_booking::whereKey($booking->id)->lockForUpdate()->firstOrFail();
+                if ((int) $booking->status_booking !== 2) {
+                    throw new \InvalidArgumentException('Status booking sudah berubah');
+                }
+                $leaderId = $request->input('ketua_pendaki_id') ?? $booking->ketua_pendaki_id;
+                if ($leaderId) {
+                    $leader = $booking->pendakis()->whereKey($leaderId)->first();
+                    if (!$leader || $leader->usia < 17) {
+                        throw new \InvalidArgumentException('Ketua harus anggota booking dan berusia minimal 17 tahun');
+                    }
+                    $booking->ketua_pendaki_id = $leader->id;
+                } elseif ($request->action === 'next') {
+                    throw new \InvalidArgumentException('Pilih ketua pendakian terlebih dahulu');
+                }
                 $totalTagihan = 0;
                 $wni = 0;
                 $wna = 0;

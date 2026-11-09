@@ -71,7 +71,7 @@
                <tr>
                   <td>{{ $loop->iteration }}</td>
                   <td>{{$item->id}}</td>
-                  <td class="">{{ $item->pendakis->count() > 0 ? $item->pendakis[0]->biodata->first_name  . ' ' . $item->pendakis[0]->biodata->last_name : '-' }}</td>
+                  <td class="">{{ $item->ketuaPendaki()?->biodata?->fullName ?? '-' }}</td>
                   <td class="">{{ $item->tanggal_masuk }}</td>
                   <td class="">{{ $item->gateMasuk['nama'] }}</td>
                   <td class="">{{ $item->pendakis->count() }} orang</td>
@@ -115,7 +115,7 @@
                <tr>
                   <td>{{ $loop->iteration + ($data->currentPage() - 1) * $data->perPage() }}</td>
                   <td>{{$item->id}}</td>
-                  <td class="">{{ $item->pendakis->count() > 0 ? $item->pendakis[0]->biodata->first_name  . ' ' . $item->pendakis[0]->biodata->last_name : '-' }}</td>
+                  <td class="">{{ $item->ketuaPendaki()?->biodata?->fullName ?? '-' }}</td>
                   <td class="">{{ $item->tanggal_masuk }}</td>
                   <td class="">{{ $item->gateMasuk['nama'] }}</td>
                   <td class="">{{ $item->pendakis->count() }} orang</td>

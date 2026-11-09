@@ -41,7 +41,7 @@ class CheckpointController extends Controller
 
         $actorPendaki = $pendaki;
         if (isset($validated['pendaki_id']) && $validated['pendaki_id'] !== $pendaki->id) {
-            if ($pendaki->booking->id_user !== $user->id) {
+            if (!$pendaki->booking->isKetua($user)) {
                 return ApiResponse::error('Hanya ketua tim yang dapat mewakili anggota', null, 403);
             }
 
@@ -115,7 +115,7 @@ class CheckpointController extends Controller
             return ApiResponse::error('Check-in tidak ditemukan', null, 404);
         }
 
-        if ($log->id_pendaki !== $pendaki->id && $pendaki->booking->id_user !== $request->user()->id) {
+        if ($log->id_pendaki !== $pendaki->id && !$pendaki->booking->isKetua($request->user())) {
             return ApiResponse::error('Hanya ketua tim yang dapat membatalkan kehadiran anggota', null, 403);
         }
 
@@ -279,7 +279,7 @@ class CheckpointController extends Controller
 
         $totalPosts = $posts->count();
 
-        $leaderBioId = $booking->user?->id_bio;
+        $leaderBioId = $booking->ketuaPendaki()?->id_bio;
         // Urutan deterministik: ketua lebih dulu, sisanya mengikuti urutan created_at.
         $pendakis = $booking->pendakis
             ->sortBy(fn ($p) => $leaderBioId !== null && $p->id_bio === $leaderBioId ? 0 : 1)
@@ -302,7 +302,7 @@ class CheckpointController extends Controller
 
         $leaderHiker = $user->id_bio ? $booking->pendakis->firstWhere('id_bio', $user->id_bio) : null;
         $memberMarkPostIds = (int) $booking->status_booking === 6
-            && (int) $booking->id_user === (int) $user->id && $leaderHiker
+            && $booking->isKetua($user) && $leaderHiker
             ? $logs->get($leaderHiker->id, collect())->pluck('id_post')
                 ->intersect($posts->pluck('id'))->unique()->map(fn ($id) => (int) $id)->values()->all()
             : [];

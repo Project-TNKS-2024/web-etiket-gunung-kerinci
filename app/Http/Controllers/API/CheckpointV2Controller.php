@@ -221,7 +221,7 @@ class CheckpointV2Controller extends Controller
             ->get()
             ->groupBy('id_pendaki');
 
-        $leaderBioId = $booking->user?->id_bio;
+        $leaderBioId = $booking->ketuaPendaki()?->id_bio;
         // Urutan deterministik: ketua lebih dulu, sisanya mengikuti urutan created_at.
         $pendakis = $booking->pendakis
             ->sortBy(fn ($p) => $leaderBioId !== null && $p->id_bio === $leaderBioId ? 0 : 1)
@@ -304,7 +304,7 @@ class CheckpointV2Controller extends Controller
 
         $target = $actor;
         if ($targetId !== null && $targetId !== $actor->id) {
-            if ($actor->booking->id_user !== $user->id) {
+            if (!$actor->booking->isKetua($user)) {
                 return [$actor, null, ApiResponse::error('Hanya ketua tim yang dapat mewakili anggota', null, 403)];
             }
             $target = $actor->booking->pendakis()->whereKey($targetId)->first();

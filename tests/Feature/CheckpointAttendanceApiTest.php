@@ -79,6 +79,24 @@ class CheckpointAttendanceApiTest extends TestCase
         ]);
     }
 
+    public function test_selected_member_becomes_leader_instead_of_booking_owner(): void
+    {
+        $this->booking->ketua_pendaki_id = $this->memberHiker->id;
+        $this->booking->save();
+        $this->assertSame($this->memberHiker->id, $this->booking->fresh()->ketua_pendaki_id);
+        $this->assertTrue($this->booking->fresh()->isKetua($this->member));
+        $this->assertFalse($this->booking->fresh()->isKetua($this->leader));
+        $this->actingAs($this->leader, 'sanctum');
+        $this->postJson('/api/tracking/checkpoint/qr', [
+            'qr_code_value' => 'POST-TEST-1', 'pendaki_id' => $this->memberHiker->id,
+        ])->assertForbidden();
+        $this->actingAs($this->member, 'sanctum');
+        $this->postJson('/api/tracking/checkpoint/qr', ['qr_code_value' => 'POST-TEST-1'])->assertCreated();
+        $this->postJson('/api/tracking/checkpoint/qr', [
+            'qr_code_value' => 'POST-TEST-1', 'pendaki_id' => $this->leaderHiker->id,
+        ])->assertCreated();
+    }
+
     public function test_leader_can_scan_for_self_and_member_and_progress_tracks_both(): void
     {
         $this->actingAs($this->leader, 'sanctum');

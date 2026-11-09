@@ -39,6 +39,28 @@ class gk_booking extends Model
         'validator'
     ];
 
+    protected $appends = ['ketua_pendaki_id', 'ketua_user_id'];
+
+    public function getKetuaPendakiIdAttribute($value)
+    {
+        return $value ?? $this->pendakis->firstWhere('id_bio', $this->user?->id_bio)?->id;
+    }
+
+    public function ketuaPendaki()
+    {
+        return $this->pendakis->firstWhere('id', $this->ketua_pendaki_id);
+    }
+
+    public function getKetuaUserIdAttribute()
+    {
+        return $this->ketuaPendaki()?->biodata?->user?->id;
+    }
+
+    public function isKetua($user): bool
+    {
+        return $this->ketua_user_id !== null && (int) $this->ketua_user_id === (int) $user->id;
+    }
+
     public $incrementing = false;
     protected $keyType = 'string';
 
