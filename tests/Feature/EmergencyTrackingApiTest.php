@@ -160,6 +160,12 @@ class EmergencyTrackingApiTest extends TestCase
      */
     public function test_api_fallback_returns_json_404(): void
     {
+        $this->getJson('/api/tracking/v2/posts/1')->assertNotFound();
+        $this->postJson('/api/tracking/v2/checkpoint/qr')->assertStatus(405);
+        $this->postJson('/api/tracking/v2/checkpoint/manual')->assertStatus(405);
+        $this->postJson('/api/tracking/v2/member-note')->assertStatus(405);
+        $this->getJson('/api/tracking/v2/progress/1')->assertNotFound();
+        $this->deleteJson('/api/tracking/v2/checkpoint/1')->assertStatus(405);
         $response = $this->getJson('/api/nonexistent-route');
 
         $response->assertStatus(404);

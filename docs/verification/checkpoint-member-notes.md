@@ -14,7 +14,7 @@ Referensi Figma: node 1501:9760 pada APP-PENDAKIAN-GUNUNG. Field memiliki bingka
 
 Migration 87 membuat tabel `gk_checkpoint_member_notes`, sudah diterapkan pada database lokal. Lingkungan lain harus menjalankan `php artisan migrate` sebelum memakai endpoint/progres baru.
 
-`POST /api/tracking/v2/member-note` memakai Sanctum. Body: `pendaki_id` UUID, `post_id`, `phase` naik/turun, dan `note` nullable string maksimal 500 karakter. Nilai kosong mengosongkan isi catatan tanpa menghapus baris riwayat. Respons memakai format standar success/message/data. `GET /api/tracking/v2/progress/{booking_id}` menambahkan `member_notes` untuk booking yang memang dapat dibaca pengguna.
+`POST /api/tracking/member-note` memakai Sanctum. Body: `id_pendaki` UUID, `id_post`, `phase` naik/turun, dan `note` nullable string maksimal 500 karakter. Nilai kosong mengosongkan isi catatan tanpa menghapus baris riwayat. Respons memakai format standar success/message/data. `GET /api/tracking/progress/{booking_id}` menambahkan `member_notes` untuk booking yang memang dapat dibaca pengguna.
 
 ## Verifikasi
 

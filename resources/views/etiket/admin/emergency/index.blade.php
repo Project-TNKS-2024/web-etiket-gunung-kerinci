@@ -11,6 +11,7 @@
     .badge-active { background-color: #dc3545; }
     .badge-acknowledged { background-color: #ffc107; color: #000; }
     .badge-resolved { background-color: #198754; }
+    .emergency-desc { max-width: 340px; white-space: pre-line; word-break: break-word; }
 </style>
 @endsection
 
@@ -56,6 +57,7 @@
                                 <th>Severity</th>
                                 <th>Tipe</th>
                                 <th>Judul</th>
+                                <th>Deskripsi</th>
                                 <th>Pengirim</th>
                                 <th>Destinasi</th>
                                 <th>Waktu</th>
@@ -73,6 +75,13 @@
                                 </td>
                                 <td>{{ $e->type === 'hiker_alert' ? 'Pendaki' : 'Admin' }}</td>
                                 <td>{{ $e->title }}</td>
+                                <td class="emergency-desc">
+                                    @if(filled($e->description))
+                                        {{ $e->description }}
+                                    @else
+                                        <span class="text-muted">-</span>
+                                    @endif
+                                </td>
                                 <td>
                                     @if($e->type === 'hiker_alert' && $e->pendaki)
                                         {{ $e->pendaki->biodata?->first_name ?? '-' }}
@@ -98,7 +107,7 @@
                                 </td>
                             </tr>
                             @empty
-                            <tr><td colspan="8" class="text-center text-muted">Tidak ada pesan darurat</td></tr>
+                            <tr><td colspan="9" class="text-center text-muted">Tidak ada pesan darurat</td></tr>
                             @endforelse
                         </tbody>
                     </table>
@@ -165,17 +174,42 @@
         attribution: '© OpenStreetMap'
     }).addTo(map);
 
-    // Plot active emergencies with coordinates
-    @foreach($emergencies as $e)
-        @if($e->status === 'active' && $e->latitude && $e->longitude)
-            L.marker([{{ $e->latitude }}, {{ $e->longitude }}], {
-                icon: L.divIcon({
-                    className: 'severity-{{ $e->severity }}',
-                    html: '<i class="ti ti-alert-triangle" style="font-size:24px;"></i>',
-                    iconSize: [24, 24]
-                })
-            }).addTo(map).bindPopup('<b>{{ $e->title }}</b><br>{{ $e->severity }} - {{ $e->created_at->format("H:i") }}');
-        @endif
-    @endforeach
+    // Plot active emergencies with coordinates (DOM textContent to prevent XSS)
+    @php
+        $mapEmergencies = $emergencies->getCollection()
+            ->filter(fn ($e) => $e->status === 'active' && is_numeric($e->latitude) && is_numeric($e->longitude))
+            ->map(fn ($e) => [
+                'latitude' => (float) $e->latitude,
+                'longitude' => (float) $e->longitude,
+                'severity' => (string) $e->severity,
+                'title' => (string) $e->title,
+                'description' => (string) ($e->description ?? ''),
+                'time' => $e->created_at?->format('d/m/Y H:i') ?? '',
+            ])
+            ->values();
+    @endphp
+    const mapEmergencies = @json($mapEmergencies);
+    for (const item of mapEmergencies) {
+        const popup = document.createElement('div');
+        const title = document.createElement('strong');
+        title.textContent = item.title;
+        const meta = document.createElement('div');
+        meta.className = 'small text-muted mb-1';
+        meta.textContent = `${item.severity.toUpperCase()} · ${item.time} WIB`;
+        popup.append(title, meta);
+        if (item.description) {
+            const desc = document.createElement('div');
+            desc.style.whiteSpace = 'pre-line';
+            desc.textContent = item.description;
+            popup.append(desc);
+        }
+        L.marker([item.latitude, item.longitude], {
+            icon: L.divIcon({
+                className: `severity-${item.severity}`,
+                html: '<i class="ti ti-alert-triangle" style="font-size:24px;"></i>',
+                iconSize: [24, 24]
+            })
+        }).addTo(map).bindPopup(popup);
+    }
 </script>
 @endsection

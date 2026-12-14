@@ -2,7 +2,42 @@
 
 @section('css')
 <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
-<style>#posts-map { height: 350px; border-radius: 8px; }</style>
+<style>
+#posts-map { height: 350px; border-radius: 8px; }
+.post-qr-thumb {
+    width: 68px;
+    height: 68px;
+    padding: 4px;
+    background: #fff;
+    border: 1px solid #dee2e6;
+    border-radius: 6px;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    cursor: pointer;
+}
+.post-qr-thumb img,
+.post-qr-thumb canvas {
+    width: 58px !important;
+    height: 58px !important;
+    display: block;
+}
+.post-qr-modal-box {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    padding: 16px;
+    background: #fff;
+    border: 1px solid #dee2e6;
+    border-radius: 12px;
+}
+.post-qr-modal-box img,
+.post-qr-modal-box canvas {
+    display: block;
+    max-width: 100%;
+    height: auto;
+}
+</style>
 @endsection
 
 @section('main')
@@ -70,7 +105,37 @@
                     <td>{{ $post->distance_to_summit_m !== null ? $post->distance_to_summit_m . ' m' : 'Belum diketahui' }}</td>
                     <td>{{ $post->camping_status ?: 'Belum diketahui' }}</td>
                     <td><small>{{ $post->latitude }}, {{ $post->longitude }}<br>Radius {{ $post->radius_meter }} m</small></td>
-                    <td><code>{{ $post->qr_code_value }}</code></td>
+                    <td>
+                        @if(filled($post->qr_code_value))
+                            @php
+                                $gateLabel = trim(($post->gate?->nama ?? '-') . ($post->gate?->destinasi?->nama ? ' (' . $post->gate->destinasi->nama . ')' : ''));
+                            @endphp
+                            <div class="d-flex align-items-center gap-2">
+                                <div class="post-qr-thumb js-open-qr-modal"
+                                     role="button"
+                                     tabindex="0"
+                                     title="Klik untuk perbesar QR {{ $post->nama }}"
+                                     aria-label="Perbesar QR {{ $post->nama }}"
+                                     data-qr="{{ $post->qr_code_value }}"
+                                     data-post-name="{{ $post->nama }}"
+                                     data-gate-label="{{ $gateLabel }}"
+                                     data-urutan="{{ $post->urutan }}"></div>
+                                <div>
+                                    <div class="mb-1"><code class="small text-break">{{ $post->qr_code_value }}</code></div>
+                                    <button type="button"
+                                            class="btn btn-sm btn-outline-primary js-open-qr-modal"
+                                            data-qr="{{ $post->qr_code_value }}"
+                                            data-post-name="{{ $post->nama }}"
+                                            data-gate-label="{{ $gateLabel }}"
+                                            data-urutan="{{ $post->urutan }}">
+                                        Lihat QR
+                                    </button>
+                                </div>
+                            </div>
+                        @else
+                            <span class="text-muted">Belum ada QR</span>
+                        @endif
+                    </td>
                     <td><span class="badge bg-{{ $post->status ? 'success' : 'secondary' }}">{{ $post->status ? 'Aktif' : 'Nonaktif' }}</span></td>
                     <td class="text-nowrap">
                         <button type="button" class="btn btn-sm btn-warning js-edit-post" data-post="{{ json_encode($post) }}" data-update-url="{{ route('admin.posts.update', $post->id) }}" data-bs-toggle="modal" data-bs-target="#editPostModal">Edit</button>
@@ -111,10 +176,38 @@
         </div>
     </form></div>
 </div>
+<div class="modal fade" id="qrPostModal" tabindex="-1" aria-labelledby="qrPostTitle" aria-hidden="true">
+    <div class="modal-dialog modal-dialog-centered">
+        <div class="modal-content">
+            <div class="modal-header">
+                <h5 class="modal-title" id="qrPostTitle">QR Code Pos Jalur</h5>
+                <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Tutup"></button>
+            </div>
+            <div class="modal-body text-center">
+                <h5 class="fw-semibold mb-1" id="qrModalPostName">-</h5>
+                <p class="text-muted small mb-3" id="qrModalGateLabel">-</p>
+                <div class="post-qr-modal-box mb-3">
+                    <div id="qrModalCanvas"></div>
+                </div>
+                <div>
+                    <code id="qrModalValue" class="d-inline-block px-2 py-1 bg-light rounded user-select-all text-break"></code>
+                </div>
+            </div>
+            <div class="modal-footer justify-content-between">
+                <div class="d-flex gap-2">
+                    <button type="button" class="btn btn-outline-primary" id="btnDownloadPostQr">Unduh PNG</button>
+                    <button type="button" class="btn btn-outline-secondary" id="btnPrintPostQr">Cetak</button>
+                </div>
+                <button type="button" class="btn btn-secondary" data-bs-dismiss="modal">Tutup</button>
+            </div>
+        </div>
+    </div>
+</div>
 @endsection
 
 @section('js')
 <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+<script src="{{ asset('assets/js/qrcode.min.js') }}"></script>
 <script>
 const posts = {{ Illuminate\Support\Js::from($posts) }};
 if (typeof L !== 'undefined') {
@@ -209,5 +302,120 @@ if (previousButton) {
 @elseif($errors->any() && old('_form') === 'add')
 bootstrap.Modal.getOrCreateInstance(document.getElementById('addPostModal')).show();
 @endif
+
+// Render QR dinamis di tabel dan modal Pos Jalur
+(function () {
+    const qrModalEl = document.getElementById('qrPostModal');
+    const qrModalCanvas = document.getElementById('qrModalCanvas');
+    const qrModalPostName = document.getElementById('qrModalPostName');
+    const qrModalGateLabel = document.getElementById('qrModalGateLabel');
+    const qrModalValue = document.getElementById('qrModalValue');
+    const btnDownloadPostQr = document.getElementById('btnDownloadPostQr');
+    const btnPrintPostQr = document.getElementById('btnPrintPostQr');
+    let activeQrMeta = { qr: '', name: '', gate: '', urutan: '' };
+
+    function renderQrInto(container, value, size) {
+        container.innerHTML = '';
+        if (!value || typeof QRCode === 'undefined') {
+            container.textContent = 'QR tidak tersedia';
+            return;
+        }
+        new QRCode(container, {
+            text: value,
+            width: size,
+            height: size,
+            colorDark: '#000000',
+            colorLight: '#ffffff',
+            correctLevel: QRCode.CorrectLevel.M,
+        });
+    }
+
+    document.querySelectorAll('.post-qr-thumb').forEach(thumb => {
+        renderQrInto(thumb, thumb.dataset.qr || '', 64);
+    });
+
+    function openQrModal(trigger) {
+        activeQrMeta = {
+            qr: trigger.dataset.qr || '',
+            name: trigger.dataset.postName || '-',
+            gate: trigger.dataset.gateLabel || '-',
+            urutan: trigger.dataset.urutan || '',
+        };
+        qrModalPostName.textContent = activeQrMeta.name;
+        qrModalGateLabel.textContent = activeQrMeta.urutan !== ''
+            ? `${activeQrMeta.gate} · Urutan ${activeQrMeta.urutan}`
+            : activeQrMeta.gate;
+        qrModalValue.textContent = activeQrMeta.qr;
+        renderQrInto(qrModalCanvas, activeQrMeta.qr, 260);
+        bootstrap.Modal.getOrCreateInstance(qrModalEl).show();
+    }
+
+    document.querySelectorAll('.js-open-qr-modal').forEach(el => {
+        el.addEventListener('click', () => openQrModal(el));
+        el.addEventListener('keydown', event => {
+            if (event.key === 'Enter' || event.key === ' ') {
+                event.preventDefault();
+                openQrModal(el);
+            }
+        });
+    });
+
+    function buildExportDataUrl() {
+        const source = qrModalCanvas.querySelector('canvas') || qrModalCanvas.querySelector('img');
+        if (!source) return null;
+        const padding = 24;
+        const size = 260;
+        const out = document.createElement('canvas');
+        out.width = size + padding * 2;
+        out.height = size + padding * 2;
+        const ctx = out.getContext('2d');
+        ctx.fillStyle = '#ffffff';
+        ctx.fillRect(0, 0, out.width, out.height);
+        ctx.drawImage(source, padding, padding, size, size);
+        return out.toDataURL('image/png');
+    }
+
+    btnDownloadPostQr.addEventListener('click', () => {
+        const dataUrl = buildExportDataUrl();
+        if (!dataUrl) return;
+        const slug = (activeQrMeta.name || 'pos')
+            .toLowerCase()
+            .replace(/[^a-z0-9]+/g, '-')
+            .replace(/^-+|-+$/g, '') || 'pos';
+        const link = document.createElement('a');
+        link.href = dataUrl;
+        link.download = `qr-${slug}.png`;
+        document.body.appendChild(link);
+        link.click();
+        link.remove();
+    });
+
+    btnPrintPostQr.addEventListener('click', () => {
+        const dataUrl = buildExportDataUrl();
+        if (!dataUrl) return;
+        const win = window.open('', '_blank', 'width=480,height=640');
+        if (!win) return;
+        const doc = win.document;
+        doc.open();
+        doc.write('<!doctype html><html lang="id"><head><meta charset="utf-8"><title>Cetak QR Pos</title><style>body{font-family:sans-serif;text-align:center;padding:32px;color:#111}h2{margin:0 0 6px}p{margin:0 0 20px;color:#555}img{width:280px;height:280px;border:1px solid #ddd;border-radius:8px}code{display:inline-block;margin-top:16px;padding:6px 10px;background:#f4f4f4;border-radius:6px;font-size:13px;word-break:break-all}</style></head><body></body></html>');
+        doc.close();
+        const title = doc.createElement('h2');
+        title.textContent = activeQrMeta.name;
+        const subtitle = doc.createElement('p');
+        subtitle.textContent = activeQrMeta.urutan !== ''
+            ? `${activeQrMeta.gate} · Urutan ${activeQrMeta.urutan}`
+            : activeQrMeta.gate;
+        const img = doc.createElement('img');
+        img.src = dataUrl;
+        img.alt = `QR ${activeQrMeta.name}`;
+        const code = doc.createElement('code');
+        code.textContent = activeQrMeta.qr;
+        doc.body.append(title, subtitle, img, doc.createElement('br'), code);
+        img.onload = () => {
+            win.focus();
+            win.print();
+        };
+    });
+})();
 </script>
 @endsection

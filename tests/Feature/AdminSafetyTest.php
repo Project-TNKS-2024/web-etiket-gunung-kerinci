@@ -164,4 +164,158 @@ class AdminSafetyTest extends TestCase
         $this->postJson('/admin/sos/'.$this->sos->id.'/messages', ['type' => 'text', 'content' => 'Closed'])->assertUnprocessable();
         $this->assertDatabaseCount('gk_sos_chats', 0);
     }
+
+    public function test_disaster_report_history_shows_verified_rejected_coordinates_and_escaped_notes(): void
+    {
+        $verified = \App\Models\GkDisasterReport::create([
+            'id_user' => $this->leader->id,
+            'id_destinasi' => $this->destinationId,
+            'potensi_bencana' => 'Longsor Jalur',
+            'deskripsi' => 'Tanah bergerak dekat Pos 1',
+            'lokasi' => 'Jalur Pos 1',
+            'latitude' => -1.70412,
+            'longitude' => 101.26634,
+            'status' => 'pending',
+        ]);
+        $rejected = \App\Models\GkDisasterReport::create([
+            'id_user' => $this->leader->id,
+            'id_destinasi' => $this->destinationId,
+            'potensi_bencana' => 'Laporan Keliru',
+            'deskripsi' => 'Salah klik',
+            'lokasi' => 'Basecamp',
+            'status' => 'pending',
+        ]);
+        \App\Models\GkDisasterReport::create([
+            'id_user' => $this->leader->id,
+            'id_destinasi' => $this->otherDestinationId,
+            'potensi_bencana' => 'Bencana Destinasi Lain',
+            'deskripsi' => 'Tidak boleh tampil',
+            'lokasi' => 'Destinasi Lain',
+            'status' => 'verified',
+            'notes' => 'Rahasia destinasi lain',
+            'verified_at' => now(),
+        ]);
+
+        $this->actingAs($this->admin)
+            ->put('/admin/disaster-report/'.$verified->id.'/verify', [
+                'status' => 'verified',
+                'notes' => 'Sudah dicek tim lapangan <script>alert(1)</script>',
+            ])
+            ->assertRedirect();
+
+        $this->actingAs($this->admin)
+            ->put('/admin/disaster-report/'.$rejected->id.'/verify', [
+                'status' => 'rejected',
+                'notes' => 'Bukan kejadian bencana',
+            ])
+            ->assertRedirect();
+
+        $response = $this->actingAs($this->admin)->get('/admin/sos')->assertOk();
+        $response->assertSee('Riwayat Laporan Bencana (Terverifikasi / Ditolak)');
+        $response->assertSee('Longsor Jalur');
+        $response->assertSee('Terverifikasi');
+        $response->assertSee('-1.70412, 101.26634');
+        $response->assertSee('Sudah dicek tim lapangan');
+        $response->assertDontSee('<script>alert(1)</script>', false);
+        $response->assertSee('Laporan Keliru');
+        $response->assertSee('Ditolak');
+        $response->assertSee('Bukan kejadian bencana');
+        $response->assertDontSee('Bencana Destinasi Lain');
+    }
+
+    public function test_sos_detail_saves_resolution_notes_and_gates_booking_link_by_permission(): void
+    {
+        $bookingUrl = route('admin.destinasi.booking.show', $this->booking->id);
+
+        // Tanpa izin view-booking: tautan detail booking tidak boleh tampil.
+        $this->actingAs($this->admin)
+            ->get('/admin/sos/'.$this->sos->id)
+            ->assertOk()
+            ->assertSee('Catatan Penyelesaian (opsional)')
+            ->assertDontSee($bookingUrl, false);
+
+        // Beri izin view-booking: tautan detail booking tampil.
+        \Spatie\Permission\Models\Permission::firstOrCreate(['name' => 'view-booking', 'guard_name' => 'web']);
+        $this->admin->givePermissionTo('view-booking');
+
+        $this->actingAs($this->admin)
+            ->get('/admin/sos/'.$this->sos->id)
+            ->assertOk()
+            ->assertSee($bookingUrl, false)
+            ->assertSee('Lihat Detail Booking');
+
+        // Simpan catatan penyelesaian saat Resolve.
+        $this->actingAs($this->admin)
+            ->put('/admin/sos/'.$this->sos->id.'/status', [
+                'status' => 'resolved',
+                'resolution_notes' => 'Pendaki dievakuasi aman ke Pos 1 <b>ok</b>',
+            ])
+            ->assertRedirect();
+
+        $detail = $this->actingAs($this->admin)->get('/admin/sos/'.$this->sos->id)->assertOk();
+        $detail->assertSee('Catatan Penyelesaian');
+        $detail->assertSee('Pendaki dievakuasi aman ke Pos 1');
+        $detail->assertDontSee('<b>ok</b>', false);
+    }
+
+    public function test_monitoring_returns_last_server_checkpoint_separate_from_gps(): void
+    {
+        $checkedAt = now()->subMinutes(15);
+        GkCheckpointLog::create([
+            'id_pendaki' => $this->leaderHiker->id,
+            'id_post' => $this->post->id,
+            'id_booking' => $this->booking->id,
+            'phase' => 'naik',
+            'method' => 'qr',
+            'checked_at' => $checkedAt,
+        ]);
+
+        // Tanpa izin view-booking -> booking_url null.
+        $json = $this->actingAs($this->admin)
+            ->getJson('/admin/monitoring')
+            ->assertOk()
+            ->json();
+
+        $leader = collect($json['hikers'])->firstWhere('id', $this->leaderHiker->id);
+        $member = collect($json['hikers'])->firstWhere('id', $this->memberHiker->id);
+
+        $this->assertNotNull($leader);
+        $this->assertNull($leader['position']); // GPS tetap terpisah (belum ada GPS)
+        $this->assertSame('Pos 1', $leader['last_checkpoint']['post_name']);
+        $this->assertSame('naik', $leader['last_checkpoint']['phase']);
+        $this->assertSame('Naik', $leader['last_checkpoint']['phase_label']);
+        $this->assertNotEmpty($leader['last_checkpoint']['checked_at']);
+        $this->assertNull($leader['booking_url']);
+
+        $this->assertNotNull($member);
+        $this->assertNull($member['last_checkpoint']);
+
+        // Halaman HTML mencantumkan keterangan pemisahan GPS & pos tercatat serta status belum sinkron.
+        $this->actingAs($this->admin)
+            ->get('/admin/monitoring')
+            ->assertOk()
+            ->assertSee('Belum tercatat di server');
+    }
+
+    public function test_emergency_index_displays_full_description_safely(): void
+    {
+        $fullDesc = "Angin kencang di atas Shelter 2.\nHarap tunda pendakian ke puncak <script>xss()</script>";
+        \App\Models\GkEmergencyMessage::create([
+            'id_user' => $this->admin->id,
+            'id_destinasi' => $this->destinationId,
+            'type' => 'admin_broadcast',
+            'title' => 'Peringatan Cuaca Ekstrem',
+            'description' => $fullDesc,
+            'severity' => 'high',
+            'latitude' => -1.701,
+            'longitude' => 101.265,
+            'status' => 'active',
+        ]);
+
+        $response = $this->actingAs($this->admin)->get('/admin/emergency')->assertOk();
+        $response->assertSee('Peringatan Cuaca Ekstrem');
+        $response->assertSee('Angin kencang di atas Shelter 2.');
+        $response->assertSee('Harap tunda pendakian ke puncak');
+        $response->assertDontSee('<script>xss()</script>', false);
+    }
 }

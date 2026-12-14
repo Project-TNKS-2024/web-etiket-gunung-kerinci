@@ -37,17 +37,43 @@
                 <h6 class="fw-semibold">Informasi Pendaki</h6>
                 <table class="table table-sm">
                     <tr><td>Nama</td><td>{{ $sos->pendaki?->biodata?->first_name }} {{ $sos->pendaki?->biodata?->last_name }}</td></tr>
-                    <tr><td>Booking</td><td><code>{{ $sos->id_booking }}</code></td></tr>
+                    <tr>
+                        <td>Booking</td>
+                        <td>
+                            <code>{{ $sos->id_booking ?? '-' }}</code>
+                            @if($canViewBooking)
+                                <a href="{{ route('admin.destinasi.booking.show', $sos->id_booking) }}"
+                                   class="btn btn-sm btn-outline-primary ms-2">
+                                    Lihat Detail Booking &amp; Regu
+                                </a>
+                            @endif
+                        </td>
+                    </tr>
                     <tr><td>Destinasi</td><td>{{ $sos->destinasi?->nama }}</td></tr>
                     <tr><td>Pesan</td><td>{{ $sos->message ?? '-' }}</td></tr>
                     <tr><td>Koordinat</td><td>{{ $sos->latitude }}, {{ $sos->longitude }}</td></tr>
                     <tr><td>Waktu</td><td>{{ $sos->created_at->format('d/m/Y H:i:s') }} WIB</td></tr>
+                    @if(in_array($sos->status, ['resolved', 'false_alarm'], true))
+                    <tr>
+                        <td>Diselesaikan Oleh</td>
+                        <td>
+                            {{ $sos->resolvedBy?->biodata?->first_name ?? $sos->resolvedBy?->email ?? '-' }}
+                            @if($sos->resolved_at)
+                                <small class="text-muted">({{ $sos->resolved_at->format('d/m/Y H:i:s') }} WIB)</small>
+                            @endif
+                        </td>
+                    </tr>
+                    <tr>
+                        <td>Catatan Penyelesaian</td>
+                        <td style="white-space: pre-line;">{{ filled($sos->resolution_notes) ? $sos->resolution_notes : '-' }}</td>
+                    </tr>
+                    @endif
                 </table>
 
                 <div data-admin-live="sos-actions">
                 {{-- Status Actions --}}
                 @if($sos->status !== 'resolved' && $sos->status !== 'false_alarm')
-                <div class="d-flex gap-2 mt-3">
+                <div class="d-flex flex-wrap gap-2 mt-3">
                     @if($sos->status === 'active')
                     <form action="{{ route('admin.sos.updateStatus', $sos->id) }}" method="POST">
                         @csrf @method('PUT')
@@ -60,17 +86,23 @@
                         <input type="hidden" name="status" value="dispatched">
                         <button class="btn btn-primary btn-sm">Dispatch Rescue</button>
                     </form>
-                    <form action="{{ route('admin.sos.updateStatus', $sos->id) }}" method="POST">
-                        @csrf @method('PUT')
-                        <input type="hidden" name="status" value="resolved">
-                        <button class="btn btn-success btn-sm">Resolve</button>
-                    </form>
-                    <form action="{{ route('admin.sos.updateStatus', $sos->id) }}" method="POST">
-                        @csrf @method('PUT')
-                        <input type="hidden" name="status" value="false_alarm">
-                        <button class="btn btn-secondary btn-sm">False Alarm</button>
-                    </form>
                 </div>
+
+                <form action="{{ route('admin.sos.updateStatus', $sos->id) }}" method="POST" class="mt-3 pt-3 border-top">
+                    @csrf @method('PUT')
+                    <label for="resolutionNotes" class="form-label small fw-semibold mb-1">Catatan Penyelesaian (opsional)</label>
+                    <textarea name="resolution_notes"
+                              id="resolutionNotes"
+                              rows="2"
+                              maxlength="1000"
+                              class="form-control form-control-sm mb-2 @error('resolution_notes') is-invalid @enderror"
+                              placeholder="Tulis ringkasan evakuasi, kondisi pendaki, atau alasan penutupan SOS...">{{ old('resolution_notes') }}</textarea>
+                    @error('resolution_notes')<div class="text-danger small mb-2" role="alert">{{ $message }}</div>@enderror
+                    <div class="d-flex gap-2">
+                        <button type="submit" name="status" value="resolved" class="btn btn-success btn-sm">Resolve</button>
+                        <button type="submit" name="status" value="false_alarm" class="btn btn-secondary btn-sm">False Alarm</button>
+                    </div>
+                </form>
                 @endif
                 </div>
             </div>

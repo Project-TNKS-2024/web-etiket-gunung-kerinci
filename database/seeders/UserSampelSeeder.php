@@ -83,20 +83,49 @@ class UserSampelSeeder extends Seeder
         ];
 
         $users[] = [
-            'email' => 'raka@gmail.com',
+            'email' => 'adit@gmail.com',
             'legacy_email' => 'raka@gmail.com',
             'bio' => array_replace($users[0]['bio'], [
                 'nik' => '1234567834567352',
-                'first_name' => 'Raka',
-                'last_name' => 'Pratama',
+                'first_name' => 'Adit',
+                'last_name' => '',
                 'no_hp' => '081234567895',
                 'no_hp_darurat' => '081298765435',
             ]),
         ];
 
+        // 1 calon regu demo pemesanan dari awal (tanpa booking awal): Budi & Udin.
+        $users[] = [
+            'email' => 'budi@gmail.com',
+            'legacy_email' => null,
+            'bio' => array_replace($users[0]['bio'], [
+                'nik' => '1234567834567354',
+                'first_name' => 'Budi',
+                'last_name' => '',
+                'no_hp' => '081234567896',
+                'no_hp_darurat' => '081298765436',
+                'tanggal_lahir' => '1999-03-10',
+            ]),
+        ];
+
+        $users[] = [
+            'email' => 'udin@gmail.com',
+            'legacy_email' => null,
+            'bio' => array_replace($users[0]['bio'], [
+                'nik' => '1234567834567355',
+                'first_name' => 'Udin',
+                'last_name' => '',
+                'no_hp' => '081234567897',
+                'no_hp_darurat' => '081298765437',
+                'tanggal_lahir' => '1999-07-22',
+            ]),
+        ];
+
         foreach ($users as $user) {
             $existing = User::where('email', $user['email'])->first();
-            $legacy = User::where('email', $user['legacy_email'])->first();
+            $legacy = !empty($user['legacy_email'])
+                ? User::where('email', $user['legacy_email'])->first()
+                : null;
             if ($existing && $legacy && $existing->id !== $legacy->id) {
                 throw new \RuntimeException("Email {$user['email']} sudah dipakai akun berbeda; penggantian dibatalkan.");
             }

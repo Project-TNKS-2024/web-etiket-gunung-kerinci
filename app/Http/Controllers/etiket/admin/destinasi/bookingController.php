@@ -8,12 +8,17 @@ use App\Mail\BookingPayment;
 use App\Mail\BookingPaymentFailed;
 use App\Models\gk_booking;
 use App\Models\gk_tiket_pendaki;
+use App\Exceptions\CheckpointException;
+use App\Models\GkCheckpointLog;
+use App\Models\GkCheckpointMemberNote;
 use App\Models\GkPendakiTarifSnapshot;
 use App\Models\GkOverstayCharge;
+use App\Models\GkPost;
 use App\Models\statusPendaki;
 use App\Models\User;
 use App\Services\AdditionalChargePaymentService;
 use App\Services\CheckoutService;
+use App\Services\CheckpointItineraryService;
 use App\Services\CheckpointVisitService;
 use App\Enums\TrackingPhase;
 use App\Services\OverstayCalculator;
@@ -39,7 +44,8 @@ class bookingController extends AdminController
         CheckoutService $checkout,
         AdditionalChargePaymentService $paymentService,
         OverstayCalculator $overstay,
-        private CheckpointVisitService $visits
+        private CheckpointVisitService $visits,
+        private CheckpointItineraryService $itinerary
     ) {
         $this->helper = $helper;
         $this->checkout = $checkout;
@@ -273,15 +279,190 @@ class bookingController extends AdminController
 
         $overstay = $this->overstay->bookingSummary($booking);
 
-        // return $listStatusPendakian;
+        $checkpointNotes = GkCheckpointMemberNote::where('id_booking', $booking->id)
+            ->where('note', '!=', '')
+            ->with(['post', 'pendaki.biodata', 'updatedBy'])
+            ->orderBy('id_post')
+            ->orderBy('phase')
+            ->orderByDesc('updated_at')
+            ->get();
 
+        $checkpointLogs = GkCheckpointLog::where('id_booking', $booking->id)
+            ->with('post')
+            ->get();
 
-        // return $listStatusPendakian[0];
+        $checkpointAttendanceKeys = $checkpointLogs
+            ->mapWithKeys(fn ($log) => ["{$log->id_pendaki}:{$log->id_post}:" . ($log->phase ?: TrackingPhase::Naik->value) => true]);
+
+        $checkpointAttendance = $this->buildCheckpointAttendance($booking, $checkpointLogs, $checkpointNotes);
+
         return view('etiket.admin.destinasi.booking.showBooking', [
             'booking' => $booking,
             'listStatusPendakian' => $listStatusPendakian,
             'overstay' => $overstay,
+            'checkpointNotes' => $checkpointNotes,
+            'checkpointAttendanceKeys' => $checkpointAttendanceKeys,
+            'checkpointAttendance' => $checkpointAttendance,
         ]);
+    }
+
+    /**
+     * Susun matriks kehadiran seluruh anggota per pos dan fase (naik/turun) untuk Detail Booking.
+     */
+    private function buildCheckpointAttendance(gk_booking $booking, $checkpointLogs, $checkpointNotes): array
+    {
+        $posts = collect();
+        $isValidItinerary = false;
+
+        if (! empty($booking->gate_masuk)) {
+            try {
+                $posts = $this->itinerary->route((int) $booking->gate_masuk);
+                $isValidItinerary = true;
+            } catch (CheckpointException) {
+                $posts = GkPost::where('id_gate', $booking->gate_masuk)
+                    ->where('status', true)
+                    ->orderBy('urutan')
+                    ->get();
+            }
+        }
+
+        // Bentuk daftar slot (pos, fase) berurutan: Naik P0..P(N-1), lalu Turun P(N-2)..P0 (puncak tidak diulang saat turun).
+        $slots = [];
+        $slotSeen = [];
+
+        $addSlot = function (int $postId, string $postName, ?int $urutan, bool $isSummit, string $phase) use (&$slots, &$slotSeen): void {
+            $slotKey = "{$phase}:{$postId}";
+            if (isset($slotSeen[$slotKey])) {
+                return;
+            }
+            $slotSeen[$slotKey] = true;
+            $slots[] = [
+                'post_id' => $postId,
+                'post_name' => $postName,
+                'post_urutan' => $urutan,
+                'is_summit' => $isSummit,
+                'phase' => $phase,
+            ];
+        };
+
+        $postCount = $posts->count();
+        foreach ($posts as $post) {
+            $addSlot((int) $post->id, $post->nama, $post->urutan !== null ? (int) $post->urutan : null, (bool) $post->is_summit, TrackingPhase::Naik->value);
+        }
+
+        if ($postCount > 0) {
+            $lastPost = $posts->last();
+            $descentStartIndex = ($isValidItinerary || ($postCount > 1 && (bool) $lastPost?->is_summit))
+                ? $postCount - 2
+                : $postCount - 1;
+
+            for ($k = $descentStartIndex; $k >= 0; $k--) {
+                $post = $posts->get($k);
+                if ($post) {
+                    $addSlot((int) $post->id, $post->nama, $post->urutan !== null ? (int) $post->urutan : null, (bool) $post->is_summit, TrackingPhase::Turun->value);
+                }
+            }
+        }
+
+        // Sertakan slot tambahan jika ada log atau catatan pada pos non-aktif / di luar daftar jalur aktif.
+        foreach ($checkpointLogs as $log) {
+            $phase = $log->phase ?: TrackingPhase::Naik->value;
+            $addSlot(
+                (int) $log->id_post,
+                $log->post?->nama ?? ('Pos #' . $log->id_post),
+                $log->post?->urutan !== null ? (int) $log->post->urutan : null,
+                (bool) ($log->post?->is_summit ?? false),
+                $phase
+            );
+        }
+        foreach ($checkpointNotes as $note) {
+            $phase = $note->phase ?: TrackingPhase::Naik->value;
+            $addSlot(
+                (int) $note->id_post,
+                $note->post?->nama ?? ('Pos #' . $note->id_post),
+                $note->post?->urutan !== null ? (int) $note->post->urutan : null,
+                (bool) ($note->post?->is_summit ?? false),
+                $phase
+            );
+        }
+
+        $logMap = [];
+        foreach ($checkpointLogs as $log) {
+            $phase = $log->phase ?: TrackingPhase::Naik->value;
+            $key = "{$log->id_pendaki}:{$log->id_post}:{$phase}";
+            $logMap[$key] = $log;
+        }
+
+        $noteMap = [];
+        foreach ($checkpointNotes as $note) {
+            $phase = $note->phase ?: TrackingPhase::Naik->value;
+            $key = "{$note->id_pendaki}:{$note->id_post}:{$phase}";
+            if (! isset($noteMap[$key])) {
+                $noteMap[$key] = $note;
+            }
+        }
+
+        $methodLabels = [
+            'qr' => 'QR',
+            'gps' => 'GPS',
+            'manual' => 'Manual',
+        ];
+
+        $rows = [];
+        $recordedCount = 0;
+
+        foreach ($slots as $slot) {
+            foreach ($booking->pendakis as $pendaki) {
+                $key = "{$pendaki->id}:{$slot['post_id']}:{$slot['phase']}";
+                $log = $logMap[$key] ?? null;
+                $note = $noteMap[$key] ?? null;
+                $isRecorded = $log !== null;
+                if ($isRecorded) {
+                    $recordedCount++;
+                }
+
+                $rawMethod = $log?->method;
+                $methodLabel = $rawMethod !== null && $rawMethod !== ''
+                    ? ($methodLabels[strtolower((string) $rawMethod)] ?? strtoupper((string) $rawMethod))
+                    : null;
+
+                $rows[] = [
+                    'post_id' => $slot['post_id'],
+                    'post_name' => $slot['post_name'],
+                    'is_summit' => $slot['is_summit'],
+                    'phase' => $slot['phase'],
+                    'phase_label' => $slot['phase'] === TrackingPhase::Turun->value ? 'Turun' : 'Naik',
+                    'pendaki_id' => (string) $pendaki->id,
+                    'pendaki_name' => $pendaki->fullName ?? '-',
+                    'is_recorded' => $isRecorded,
+                    'checked_at' => $log?->checked_at,
+                    'method_label' => $methodLabel,
+                    'is_manual_override' => (bool) ($log?->is_manual_override ?? false),
+                    'note' => $note?->note,
+                    'note_updated_by' => $note?->updatedBy?->name,
+                    'note_updated_at' => $note?->updated_at,
+                ];
+            }
+        }
+
+        $postOptions = collect($slots)
+            ->unique('post_id')
+            ->map(fn (array $s) => ['id' => $s['post_id'], 'name' => $s['post_name']])
+            ->values()
+            ->all();
+
+        $pendakiOptions = $booking->pendakis
+            ->map(fn ($p) => ['id' => (string) $p->id, 'name' => $p->fullName ?? '-'])
+            ->values()
+            ->all();
+
+        return [
+            'rows' => $rows,
+            'recorded_count' => $recordedCount,
+            'total_slots' => count($rows),
+            'posts' => $postOptions,
+            'pendakis' => $pendakiOptions,
+        ];
     }
 
     public function gantiTanggal(Request $request)

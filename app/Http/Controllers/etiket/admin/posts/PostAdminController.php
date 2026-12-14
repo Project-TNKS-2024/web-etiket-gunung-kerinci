@@ -95,7 +95,7 @@ class PostAdminController extends Controller
                     $post->info_updated_at = now();
                 }
                 $post->save();
-                if ($isNew) $post->update(['qr_code_value' => 'TNKS_CHECKPOINT:'.$post->id]);
+                if ($isNew) $post->update(['qr_code_value' => 'TNKS_CHECKPOINT:'.strtoupper((string) \Illuminate\Support\Str::uuid())]);
             });
         } catch (\Throwable $error) {
             if ($uploaded) Storage::disk('public')->delete($uploaded);

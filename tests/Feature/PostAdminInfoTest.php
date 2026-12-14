@@ -42,7 +42,7 @@ class PostAdminInfoTest extends TestCase
         $post = GkPost::where('nama', 'Shelter uji')->firstOrFail();
         $this->assertSame('TNKS_CHECKPOINT:' . $post->id, $post->qr_code_value);
         $this->assertNotNull($post->info_updated_at);
-        foreach (['/api/tracking/posts/', '/api/tracking/v2/posts/'] as $endpoint) {
+        foreach (['/api/tracking/posts/'] as $endpoint) {
             $this->getJson($endpoint . $this->kersik)->assertOk()
                 ->assertJsonPath('data.0.altitude', 2505)
                 ->assertJsonPath('data.0.water_source_status', 'Tersedia')

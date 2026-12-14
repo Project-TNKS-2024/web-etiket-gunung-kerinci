@@ -36,7 +36,14 @@ class SOSAdminController extends Controller
             ->orderByDesc('created_at')
             ->get();
 
-        return view('etiket.admin.sos.index', compact('sosList', 'activeCount', 'disasterReports'));
+        $disasterReportHistory = GkDisasterReport::whereIn('id_destinasi', $destinasiIds)
+            ->whereIn('status', ['verified', 'rejected'])
+            ->with(['user.biodata', 'destinasi', 'verifiedBy.biodata'])
+            ->orderByDesc('verified_at')
+            ->orderByDesc('updated_at')
+            ->paginate(20, ['*'], 'disaster_page');
+
+        return view('etiket.admin.sos.index', compact('sosList', 'activeCount', 'disasterReports', 'disasterReportHistory'));
     }
 
     /**
@@ -45,8 +52,17 @@ class SOSAdminController extends Controller
      */
     public function detail(Request $request, $id)
     {
-        $sos = GkSos::whereIn('id_destinasi', $request->user()->destinasis()->pluck('destinasis.id'))
-            ->with(['pendaki.biodata', 'booking', 'destinasi'])->findOrFail($id);
+        $user = $request->user();
+        $destinasiIds = $user->destinasis()->pluck('destinasis.id');
+
+        $sos = GkSos::whereIn('id_destinasi', $destinasiIds)
+            ->with(['pendaki.biodata', 'booking.gktiket', 'destinasi', 'acknowledgedBy.biodata', 'resolvedBy.biodata'])
+            ->findOrFail($id);
+
+        $canViewBooking = $sos->id_booking !== null
+            && $sos->booking !== null
+            && $user->can('view-booking')
+            && $destinasiIds->contains((int) ($sos->booking->gktiket?->id_destinasi ?? $sos->id_destinasi));
 
         $messages = GkSosChat::where('id_sos', $id)
             ->with('sender.biodata')
@@ -62,7 +78,7 @@ class SOSAdminController extends Controller
                 'date' => $m->created_at->format('d/m/Y'),
             ]);
 
-        return view('etiket.admin.sos.detail', compact('sos', 'messages'));
+        return view('etiket.admin.sos.detail', compact('sos', 'messages', 'canViewBooking'));
     }
 
     /** Send through the web session and CSRF protection used by the admin panel. */
@@ -101,7 +117,8 @@ class SOSAdminController extends Controller
         if (in_array($validated['status'], ['resolved', 'false_alarm'])) {
             $updateData['resolved_by'] = $user->id;
             $updateData['resolved_at'] = now();
-            $updateData['resolution_notes'] = $validated['resolution_notes'] ?? null;
+            $notes = trim((string) ($validated['resolution_notes'] ?? ''));
+            $updateData['resolution_notes'] = $notes !== '' ? $notes : null;
         }
 
         $sos->update($updateData);
@@ -131,11 +148,12 @@ class SOSAdminController extends Controller
         $report = GkDisasterReport::whereIn('id_destinasi', $request->user()->destinasis()->pluck('destinasis.id'))->findOrFail($id);
         $user = $request->user();
 
+        $notes = trim((string) ($validated['notes'] ?? ''));
         $report->update([
             'status' => $validated['status'],
             'verified_by' => $user->id,
             'verified_at' => now(),
-            'notes' => $validated['notes'] ?? null,
+            'notes' => $notes !== '' ? $notes : null,
         ]);
 
         return back()->with('success', 'Laporan bencana ' . ($validated['status'] === 'verified' ? 'diverifikasi' : 'ditolak'));

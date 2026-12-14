@@ -28,6 +28,7 @@ class DatabaseSeeder extends Seeder
             EmergencyPermissionSeeder::class,
             RescueContactSeeder::class,
             TrailPostSeeder::class,
+            // TnksBbtUatSeeder::class,
             BookingSeeder::class,
             EmergencyMessageSeeder::class,
         ]);

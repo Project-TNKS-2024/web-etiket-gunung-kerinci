@@ -153,4 +153,5 @@ Route::middleware(['check.role:admin'])->group(function () {
 
     // Live Monitoring
     Route::get('admin/monitoring', [\App\Http\Controllers\etiket\admin\monitoring\MonitoringController::class, 'index'])->name('admin.monitoring.index');
+    Route::get('admin/monitoring/hikers/{pendakiId}/gps-history', [\App\Http\Controllers\etiket\admin\monitoring\MonitoringController::class, 'gpsHistory'])->name('admin.monitoring.gpsHistory');
 });

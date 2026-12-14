@@ -38,6 +38,11 @@
                   <span><i class="fa-solid fa-life-ring"></i></span><span class="hide-menu">SOS dan Chat</span>
                </a>
             </li>
+            <li class="sidebar-item">
+               <a class="sidebar-link {{ request()->routeIs('admin.monitoring.*') ? 'active' : '' }}" href="{{ route('admin.monitoring.index') }}">
+                  <span><i class="fa-solid fa-location-crosshairs"></i></span><span class="hide-menu">Pemantauan Langsung</span>
+               </a>
+            </li>
 
             <li class="nav-small-cap">
                <i class="ti ti-dots nav-small-cap-icon fs-4"></i>
@@ -76,7 +81,7 @@
                      @endcan
                      @can('view-booking')
                      <li class="sidebar-item">
-                        <a class="sidebar-link" href="{{ route('admin.destinasi.booking',  ['id' => $itemDestinasi->id, 'filter-waktu' => 'dalam_booking'] )}}" aria-expanded="false">
+                        <a class="sidebar-link" href="{{ route('admin.destinasi.booking', ['id' => $itemDestinasi->id]) }}" aria-expanded="false">
                            <span>
                               <i class="fa-solid fa-tachograph-digital"></i>
                            </span>

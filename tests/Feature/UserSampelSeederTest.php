@@ -12,19 +12,22 @@ class UserSampelSeederTest extends TestCase
 {
     use RefreshDatabase;
 
-    public function test_seeds_only_three_named_sample_users_and_can_be_run_again(): void
+    public function test_seeds_four_named_sample_users_and_can_be_run_again(): void
     {
         $this->seed(UserSampelSeeder::class);
         $this->seed(UserSampelSeeder::class);
 
-        $this->assertSame(3, User::where('role', 'user')->count());
-        $this->assertSame(3, bio_pendaki::count());
+        $this->assertSame(4, User::where('role', 'user')->count());
+        $this->assertSame(4, bio_pendaki::count());
         $satria = User::where('email', 'satria@gmail.com')->firstOrFail()->biodata;
         $this->assertDatabaseHas('users', ['email' => 'mukhtada@gmail.com']);
         $this->assertDatabaseHas('users', ['email' => 'opi@gmail.com']);
+        $this->assertDatabaseHas('users', ['email' => 'adit@gmail.com']);
         $this->assertSame('Satria Bahari', trim($satria->first_name . ' ' . $satria->last_name));
         $this->assertDatabaseHas('biodatas', ['first_name' => 'Mukhtada', 'last_name' => 'Billah Nasution']);
         $this->assertDatabaseHas('biodatas', ['first_name' => 'Opinur', 'last_name' => '']);
+        $this->assertDatabaseHas('biodatas', ['first_name' => 'Adit', 'last_name' => '']);
+        $this->assertDatabaseMissing('users', ['email' => 'raka@gmail.com']);
         $this->assertDatabaseMissing('users', ['email' => 'user4@example.com']);
         $this->assertDatabaseMissing('users', ['email' => 'user10@example.com']);
     }

@@ -1,5 +1,6 @@
 (() => {
     const map = L.map('monitoring-map').setView([-1.6974, 101.2642], 13);
+    window.__monitoringMap = map;
     L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', { attribution: '© OpenStreetMap' }).addTo(map);
     const hikers = new Map();
     const sosMarkers = new Map();
@@ -7,6 +8,7 @@
     const sidebar = document.getElementById('hiker-sidebar');
     const status = document.getElementById('monitoring-status');
     const clock = new Intl.DateTimeFormat('id-ID', { timeZone: 'Asia/Jakarta', hour: '2-digit', minute: '2-digit' });
+    const dateTimeClock = new Intl.DateTimeFormat('id-ID', { timeZone: 'Asia/Jakarta', day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' });
     let data = JSON.parse(document.getElementById('monitoring-data').textContent);
     let serverTime = Date.parse(data.server_time);
     let syncedAt = performance.now();
@@ -51,10 +53,44 @@
             html: `<div style="width:14px;height:14px;border-radius:50%;background:${color};border:2px solid #fff;box-shadow:0 0 4px rgba(0,0,0,0.3)"></div>` });
     }
 
+    function checkpointLabel(checkpoint) {
+        if (!checkpoint) return 'Pos tercatat: Belum tercatat di server';
+        const phase = checkpoint.phase_label || (checkpoint.phase === 'turun' ? 'Turun' : 'Naik');
+        const checkedAt = checkpoint.checked_at ? dateTimeClock.format(new Date(checkpoint.checked_at)) + ' WIB' : 'waktu tidak tercatat';
+        return `Pos tercatat: ${checkpoint.post_name} (${phase} · ${checkedAt})`;
+    }
+
     function popup(hiker) {
         const box = node('div', '');
-        box.append(node('strong', hiker.name), node('div', ageLabel(hiker.position)));
-        if (hiker.position) box.append(node('div', `GPS ${clock.format(new Date(hiker.position.recorded_at))} WIB · Baterai ${hiker.position.battery_level ?? '?'}%`));
+        box.append(node('strong', hiker.name));
+        if (hiker.position) {
+            box.append(node('div', `GPS terakhir: ${ageLabel(hiker.position)} (${clock.format(new Date(hiker.position.recorded_at))} WIB · Baterai ${hiker.position.battery_level ?? '?'}%)`));
+        } else {
+            box.append(node('div', 'GPS terakhir: Belum ada GPS'));
+        }
+        box.append(node('div', checkpointLabel(hiker.last_checkpoint), 'mt-1 text-primary-emphasis'));
+        if (hiker.member_notes?.length) {
+            const latest = hiker.member_notes[0];
+            box.append(node('div', `Catatan (${latest.post} · ${latest.phase}): ${latest.note}`, 'mt-1 text-warning-emphasis'));
+        }
+        if (hiker.gps_point_count > 0 && hiker.gps_history_url) {
+            const historyWrap = node('div', '', 'mt-1');
+            const historyBtn = node('button', `Tampilkan Riwayat GPS (${hiker.gps_point_count} titik)`, 'btn btn-xs btn-outline-primary py-0 px-2 small');
+            historyBtn.type = 'button';
+            historyBtn.addEventListener('click', (event) => {
+                event.stopPropagation();
+                document.dispatchEvent(new CustomEvent('monitoring:gps-history', { detail: { hiker } }));
+            });
+            historyWrap.append(historyBtn);
+            box.append(historyWrap);
+        }
+        if (hiker.booking_url) {
+            const linkWrap = node('div', '', 'mt-1');
+            const link = node('a', 'Lihat Detail Booking');
+            link.href = hiker.booking_url;
+            linkWrap.append(link);
+            box.append(linkWrap);
+        }
         return box;
     }
 
@@ -64,7 +100,7 @@
             if (!item) continue;
             const stale = age(hiker.position) > 30 * 60000;
             item.card.className = `hiker-card w-100 text-start border-0 ${hiker.has_sos ? 'sos' : stale ? 'stale' : 'normal'}`;
-            item.detail.textContent = `${hiker.gate} · ${ageLabel(hiker.position)}`;
+            item.detail.textContent = `${hiker.gate} · GPS: ${ageLabel(hiker.position)}`;
             if (item.marker) {
                 item.marker.setIcon(hikerIcon(hiker));
                 item.marker.setPopupContent(popup(hiker));
@@ -91,25 +127,62 @@
         for (const hiker of data.hikers) {
             let item = hikers.get(hiker.id);
             if (!item) {
-                const card = node('button', '');
-                card.type = 'button';
+                const card = node('div', '');
+                card.setAttribute('role', 'button');
+                card.tabIndex = 0;
                 const name = node('div', '', 'fw-semibold');
                 const detail = node('small', '', 'text-muted d-block');
+                const checkpoint = node('small', '', 'text-primary-emphasis d-block mt-1');
                 const battery = node('small', '', 'text-muted d-block');
-                const badge = node('span', 'SOS', 'badge bg-danger');
-                card.append(name, detail, battery, badge);
-                card.addEventListener('click', () => {
+                const noteBox = node('small', '', 'text-warning-emphasis d-block mt-1');
+                const bookingLink = node('a', 'Detail Booking', 'small d-inline-block mt-1');
+                bookingLink.addEventListener('click', (event) => event.stopPropagation());
+                const historyBtn = node('button', '', 'btn btn-sm btn-outline-primary py-0 px-2 mt-1 ms-2 d-none');
+                historyBtn.type = 'button';
+                historyBtn.addEventListener('click', (event) => {
+                    event.stopPropagation();
+                    const currentHiker = data.hikers.find(h => h.id === hiker.id) || hiker;
+                    document.dispatchEvent(new CustomEvent('monitoring:gps-history', { detail: { hiker: currentHiker } }));
+                });
+                const badge = node('span', 'SOS', 'badge bg-danger ms-2');
+                card.append(name, detail, checkpoint, battery, noteBox, bookingLink, historyBtn, badge);
+                const focusMarker = () => {
                     const marker = hikers.get(hiker.id)?.marker;
                     if (marker) { map.setView(marker.getLatLng(), 15); marker.openPopup(); }
+                };
+                card.addEventListener('click', focusMarker);
+                card.addEventListener('keydown', (event) => {
+                    if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); focusMarker(); }
                 });
                 sidebar.append(card);
-                item = { card, name, detail, battery, badge, marker: null };
+                item = { card, name, detail, checkpoint, battery, noteBox, bookingLink, historyBtn, badge, marker: null };
                 hikers.set(hiker.id, item);
             }
             item.name.textContent = hiker.name;
+            item.checkpoint.textContent = checkpointLabel(hiker.last_checkpoint);
+            item.checkpoint.className = hiker.last_checkpoint ? 'text-primary-emphasis d-block mt-1' : 'text-muted d-block mt-1';
             item.badge.hidden = !hiker.has_sos;
-            item.battery.hidden = hiker.position?.battery_level == null;
-            item.battery.textContent = `Baterai ${hiker.position?.battery_level ?? '?'}%`;
+            const hasBattery = hiker.position?.battery_level != null;
+            item.battery.hidden = !hasBattery;
+            item.battery.classList.toggle('d-none', !hasBattery);
+            item.battery.classList.toggle('d-block', hasBattery);
+            item.battery.textContent = hasBattery ? `Baterai ${hiker.position.battery_level}%` : '';
+            const latestNote = hiker.member_notes?.[0];
+            item.noteBox.hidden = !latestNote;
+            item.noteBox.classList.toggle('d-none', !latestNote);
+            item.noteBox.classList.toggle('d-block', Boolean(latestNote));
+            item.noteBox.textContent = latestNote ? `Catatan (${latestNote.post} · ${latestNote.phase}): ${latestNote.note}` : '';
+            const hasBookingUrl = Boolean(hiker.booking_url);
+            item.bookingLink.hidden = !hasBookingUrl;
+            item.bookingLink.classList.toggle('d-none', !hasBookingUrl);
+            item.bookingLink.classList.toggle('d-inline-block', hasBookingUrl);
+            if (hasBookingUrl) item.bookingLink.href = hiker.booking_url;
+            const hasGpsHistory = Number(hiker.gps_point_count) > 0 && Boolean(hiker.gps_history_url);
+            item.historyBtn.hidden = !hasGpsHistory;
+            item.historyBtn.classList.toggle('d-none', !hasGpsHistory);
+            item.historyBtn.classList.toggle('d-inline-block', hasGpsHistory);
+            item.historyBtn.textContent = hasGpsHistory ? `Riwayat GPS (${hiker.gps_point_count})` : '';
+            item.badge.classList.toggle('d-none', !hiker.has_sos);
             const point = coordinates(hiker.position);
             if (point) {
                 if (item.marker) item.marker.setLatLng(point);

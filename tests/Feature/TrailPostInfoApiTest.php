@@ -33,22 +33,22 @@ class TrailPostInfoApiTest extends TestCase
         $this->getJson('/api/tracking/posts/10')->assertUnauthorized();
     }
 
-    public function test_api_returns_configured_information_for_all_ten_route_points(): void
+    public function test_api_returns_configured_information_for_all_eleven_route_points(): void
     {
         $this->seed(TrailPostSeeder::class);
         $this->login();
         $response = $this->getJson('/api/tracking/posts/10')->assertOk()
-            ->assertJsonPath('success', true)->assertJsonCount(10, 'data')
+            ->assertJsonPath('success', true)->assertJsonCount(11, 'data')
             ->assertJsonPath('data.0.nama', 'Kersik Tuo')
-            ->assertJsonPath('data.0.map_image_url', asset('images/trail-maps/kersik-tuo/kersik-tuo.webp'))
+            ->assertJsonPath('data.0.map_image_url', asset('images/trail-maps/kersik-tuo/kersik-tuo-naik.webp'))
             ->assertJsonPath('data.0.mountain_status', 'Normal (Level 1)')
-            ->assertJsonPath('data.0.temperature_c', 20)
-            ->assertJsonPath('data.0.distance_to_next_m', 2000)
-            ->assertJsonPath('data.0.estimated_time_minutes', 45)
-            ->assertJsonPath('data.0.distance_to_summit_m', 9400)
-            ->assertJsonPath('data.9.distance_to_next_m', 0)
-            ->assertJsonPath('data.9.estimated_time_minutes', 0)
-            ->assertJsonPath('data.9.distance_to_summit_m', 0);
+            ->assertJsonPath('data.0.temperature_c', null)
+            ->assertJsonPath('data.0.distance_to_next_m', 2985)
+            ->assertJsonPath('data.0.estimated_time_minutes', 30)
+            ->assertJsonPath('data.0.distance_to_summit_m', 9711)
+            ->assertJsonPath('data.10.distance_to_next_m', 0)
+            ->assertJsonPath('data.10.estimated_time_minutes', 0)
+            ->assertJsonPath('data.10.distance_to_summit_m', 0);
         foreach ($response->json('data') as $post) {
             $this->assertNotNull($post['info_updated_at']);
             $this->assertIsInt($post['distance_to_next_m']);
@@ -63,14 +63,14 @@ class TrailPostInfoApiTest extends TestCase
         $this->login();
         $files = [
             'kersik-tuo', 'pintu-rimba', 'pos-1-bangku-panjang', 'pos-2-batu-lumut',
-            'pos-3-pondok-panorama', 'shelter-1', 'shelter-2', 'shelter-3', 'tugu-yudha', 'puncak-kerinci',
+            'pos-3-pondok-panorama', 'shelter-1', 'shelter-2', 'shelter-3', 'batu-gantung-naik', 'tugu-yudha', 'puncak-kerinci',
         ];
         // Existing PNG paths must also return WebP without reseeding the database.
         foreach (GkPost::where('id_gate', 10)->orderBy('urutan')->get() as $index => $post) {
             $post->update(['map_image_path' => "images/trail-maps/kersik-tuo/{$files[$index]}.png"]);
         }
-        foreach (['/api/tracking/posts/10', '/api/tracking/v2/posts/10'] as $endpoint) {
-            $response = $this->getJson($endpoint)->assertOk()->assertJsonCount(10, 'data');
+        foreach (['/api/tracking/posts/10'] as $endpoint) {
+            $response = $this->getJson($endpoint)->assertOk()->assertJsonCount(11, 'data');
             foreach ($files as $index => $file) {
                 $response->assertJsonPath("data.$index.map_image_url", asset("images/trail-maps/kersik-tuo/$file.webp"));
             }
@@ -97,14 +97,14 @@ class TrailPostInfoApiTest extends TestCase
 
         // Status destinasi yang berubah langsung diikuti seluruh pos (v1 dan v2).
         DB::table('destinasis')->where('id', DB::table('destinasis')->value('id'))->update(['status_gunung' => 2]);
-        foreach (['/api/tracking/posts/10', '/api/tracking/v2/posts/10'] as $endpoint) {
+        foreach (['/api/tracking/posts/10'] as $endpoint) {
             $this->getJson($endpoint)->assertOk()
                 ->assertJsonPath('data.0.mountain_status', 'Waspada (Level 2)');
         }
 
         // Status yang tidak tersedia tidak boleh diganti "Normal".
         DB::table('destinasis')->where('id', DB::table('destinasis')->value('id'))->update(['status_gunung' => 9]);
-        foreach (['/api/tracking/posts/10', '/api/tracking/v2/posts/10'] as $endpoint) {
+        foreach (['/api/tracking/posts/10'] as $endpoint) {
             $this->getJson($endpoint)->assertOk()
                 ->assertJsonPath('data.0.mountain_status', null);
         }

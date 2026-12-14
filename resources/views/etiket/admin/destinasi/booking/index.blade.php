@@ -28,7 +28,7 @@
                <option value="dalam_booking" {{ request('filter-waktu') == 'dalam_booking' ? 'selected' : '' }}>Dalam Booking</option>
                <option value="sudah_selesai" {{ request('filter-waktu') == 'sudah_selesai' ? 'selected' : '' }}>Sudah Selesai</option>
                <option value="akan_datang" {{ request('filter-waktu') == 'akan_datang' ? 'selected' : '' }}>Akan Datang</option>
-               <option value="" {{ request('filter-waktu') == '' ? 'selected' : '' }}>Semua</option>
+               <option value="" {{ !request()->filled('filter-waktu') ? 'selected' : '' }}>Semua</option>
             </select>
 
             <!-- Filter Keterlambatan -->

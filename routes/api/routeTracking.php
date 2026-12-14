@@ -15,6 +15,7 @@ Route::middleware('auth:sanctum')->prefix('tracking')->group(function () {
     Route::delete('/checkpoint/{checkpointLogId}', [CheckpointController::class, 'cancelCheckin']);
     Route::post('/checkpoint/gps', [CheckpointController::class, 'detectGps']);
     Route::post('/checkpoint/manual', [CheckpointController::class, 'manualCheckin']);
+    Route::post('/member-note', [CheckpointController::class, 'saveMemberNote']);
     Route::get('/progress/{booking_id}', [CheckpointController::class, 'progress']);
     Route::get('/posts/{gate_id}', [CheckpointController::class, 'posts']);
 });

@@ -10,20 +10,24 @@ use App\Models\gk_gates;
 use App\Models\gk_paket_tiket;
 use App\Models\gk_pendaki;
 use App\Models\GkCheckpointLog;
+use App\Models\GkCheckpointMemberNote;
 use App\Models\GkOverstayCharge;
 use App\Models\GkOverstayChargeItem;
 use App\Models\GkOverstayPayment;
 use App\Models\GkPost;
+use App\Models\GkSos;
+use App\Models\GkTracking;
 use App\Models\pembayaran;
 use App\Models\statusPendaki;
 use App\Models\User;
+use App\Services\CheckpointItineraryService;
 use App\Services\OverstayCalculator;
 use Carbon\Carbon;
 use Illuminate\Database\Seeder;
 use Illuminate\Support\Facades\DB;
 
 /**
- * Tujuh skenario tiket: Satria belum berangkat, Raka mendaki, Bima terlambat.
+ * Tujuh skenario tiket: Satria belum berangkat, Adit mendaki, Akbar terlambat.
  *
  * Semua tanggal dihitung dari satu acuan T (tanggal seeder dijalankan, WIB).
  * Identitas skenario memakai unique_code tetap supaya seeding ulang tidak
@@ -46,13 +50,13 @@ class BookingSeeder extends Seeder
     ];
 
     private const SCENARIOS = [
-        'draft' => ['code' => 'KRNPESAN01', 'legacy_code' => 'DEMODRAFT1', 'label' => 'draft pendaftaran'],
-        'cancelled' => ['code' => 'KRNBATAL01', 'legacy_code' => 'DEMOBATAL1', 'label' => 'draft dibatalkan'],
-        'finished' => ['code' => 'KRNSELESAI01', 'legacy_code' => 'DEMOSELES1', 'previous_code' => 'KRNLUNAS01', 'label' => 'pendakian selesai'],
-        'late' => ['code' => 'KRNTELAT01', 'legacy_code' => 'DEMOTELAT1', 'label' => 'pendakian selesai terlambat'],
-        'active' => ['code' => 'KRNAKTIF01', 'legacy_code' => 'DEMOAKTIF1', 'label' => 'tiket aktif'],
-        'checked_in' => ['code' => 'KRNCEKIN01', 'legacy_code' => 'DEMOCEKIN1', 'label' => 'sedang mendaki'],
-        'overdue' => ['code' => 'KRNLEWAT01', 'legacy_code' => 'DEMOLEWAT1', 'label' => 'belum check-out'],
+        'draft' => ['code' => 'KRNCPESAN01', 'legacy_code' => 'DEMODRAFT1', 'previous_codes' => ['KRNPESAN01'], 'label' => 'draft pendaftaran'],
+        'cancelled' => ['code' => 'KRNCBATAL01', 'legacy_code' => 'DEMOBATAL1', 'previous_codes' => ['KRNBATAL01'], 'label' => 'draft dibatalkan'],
+        'finished' => ['code' => 'KRNCSELESAI01', 'legacy_code' => 'DEMOSELES1', 'previous_codes' => ['KRNSELESAI01', 'KRNLUNAS01'], 'label' => 'pendakian selesai'],
+        'late' => ['code' => 'KRNCTELAT01', 'legacy_code' => 'DEMOTELAT1', 'previous_codes' => ['KRNTELAT01'], 'label' => 'pendakian selesai terlambat'],
+        'active' => ['code' => 'KRNCAKTIF01', 'legacy_code' => 'DEMOAKTIF1', 'previous_codes' => ['KRNAKTIF01'], 'label' => 'tiket aktif'],
+        'checked_in' => ['code' => 'KRNCCEKIN01', 'legacy_code' => 'DEMOCEKIN1', 'previous_codes' => ['KRNCEKIN01'], 'label' => 'sedang mendaki'],
+        'overdue' => ['code' => 'KRNCLEWAT01', 'legacy_code' => 'DEMOLEWAT1', 'previous_codes' => ['KRNLEWAT01'], 'label' => 'belum check-out'],
     ];
 
     private User $owner;
@@ -106,23 +110,16 @@ class BookingSeeder extends Seeder
             return;
         }
         $this->extraBios = $this->extraBios();
-        $raka = User::where('email', 'raka@gmail.com')->firstOrFail();
-        if (! $raka->biodata || $raka->biodata->nik !== '1234567834567352') {
-            throw new \RuntimeException('Identitas akun Raka tidak sesuai.');
+        $adit = User::where('email', 'adit@gmail.com')->firstOrFail();
+        if (! $adit->biodata || $adit->biodata->nik !== '1234567834567352') {
+            throw new \RuntimeException('Identitas akun Adit tidak sesuai.');
         }
-        $bima = User::firstOrCreate(['email' => 'bima@gmail.com'], [
-            'password' => 'password',
-            'role' => 'user',
-            'gauth_type' => 'manual',
-            'id_bio' => $this->extraBios['bima']->id,
-            'email_verified_at' => now(),
-        ]);
-        if ($bima->id_bio !== $this->extraBios['bima']->id) {
-            throw new \RuntimeException('Email Bima dipakai identitas lain; perubahan dibatalkan.');
-        }
-        $this->scenarioOwners = ['checked_in' => $raka, 'overdue' => $bima];
-        $this->assignScenarioOwner('checked_in', $raka, $this->mainBios['satria']->id);
-        $this->assignScenarioOwner('overdue', $bima);
+        $akbar = $this->ensureExtraUser('akbar@gmail.com', $this->extraBios['akbar'], 'bima@gmail.com');
+        $this->ensureExtraUser('denis@gmail.com', $this->extraBios['denis']);
+        $this->ensureExtraUser('yoga@gmail.com', $this->extraBios['yoga']);
+        $this->scenarioOwners = ['checked_in' => $adit, 'overdue' => $akbar];
+        $this->assignScenarioOwner('checked_in', $adit, $this->mainBios['satria']->id);
+        $this->assignScenarioOwner('overdue', $akbar);
 
         $legacyCount = gk_booking::where('keterangan', 'like', 'Data demo seeding:%')->count();
         if ($legacyCount > 0) {
@@ -138,9 +135,9 @@ class BookingSeeder extends Seeder
         $this->seedActive();
         $satria = $this->owner;
         try {
-            $this->owner = $raka;
+            $this->owner = $adit;
             $this->seedCheckedIn();
-            $this->owner = $bima;
+            $this->owner = $akbar;
             $this->seedOverdue();
         } finally {
             $this->owner = $satria;
@@ -155,25 +152,27 @@ class BookingSeeder extends Seeder
                 ' skenario yang tersedia. Periksa konflik pendakian aktif pada database lama.'
             );
         } else {
-            $this->command?->info('BookingSeeder: Satria dua draft/tiga tiket; Raka mendaki; Bima terlambat belum checkout.');
+            $this->command?->info('BookingSeeder: Satria dua draft/tiga tiket; Adit mendaki; Akbar terlambat belum checkout.');
         }
     }
 
     private function seedDraft(): void
     {
         $start = $this->today->copy()->addMonthNoOverflow();
+        $members = [$this->mainBios['satria'], $this->mainBios['mukhtada']];
         if ($booking = $this->existing('draft')) {
             if ((int) $booking->status_booking !== 2 || $booking->pembayaran()->exists()) {
                 $this->command?->warn('BookingSeeder: draft sudah diproses; pembaruan jadwal dilewati.');
                 return;
             }
+            $this->syncScenarioMembers($booking, $members);
             $this->rescheduleBooking($booking, $start);
             return;
         }
 
         $this->createBooking(
             'draft',
-            [$this->mainBios['satria']],
+            $members,
             $start,
             $start->copy()->addDays(2),
             2,
@@ -181,26 +180,32 @@ class BookingSeeder extends Seeder
             $this->today->copy()->subDay()->setTime(9, 0)
         );
 
-        $this->command?->info('BookingSeeder: draft pendaftaran (status 2) tersedia.');
+        $this->command?->info('BookingSeeder: draft pendaftaran (status 2, 2 pendaki) tersedia.');
     }
 
     private function seedCancelled(): void
     {
         $start = $this->today->copy()->subMonthsNoOverflow(4);
+        $members = [$this->mainBios['satria'], $this->mainBios['mukhtada']];
+        $createdAt = $start->copy()->subDay()->setTime(6, 0);
+        $cancelledAt = $createdAt->copy()->addHour();
+
         if ($booking = $this->existing('cancelled')) {
             if ((int) $booking->status_booking !== 9 || $booking->pembayaran()->exists()) {
                 $this->command?->warn('BookingSeeder: tiket batal sudah berubah; pembaruan jadwal dilewati.');
                 return;
             }
+            $this->syncScenarioMembers($booking, $members);
             $this->rescheduleBooking($booking, $start);
+            foreach ($booking->fresh('pendakis')->pendakis as $member) {
+                $this->ensureHistory($member, 1, $cancelledAt, 'Pembatalan sebelum pendakian.');
+            }
             return;
         }
 
-        $createdAt = $start->copy()->subDay()->setTime(6, 0);
-        $cancelledAt = $createdAt->copy()->addHour();
         $booking = $this->createBooking(
             'cancelled',
-            [$this->mainBios['satria']],
+            $members,
             $start,
             $start->copy()->addDays(2),
             9,
@@ -213,8 +218,10 @@ class BookingSeeder extends Seeder
             ]
         );
 
-        $this->addHistory($booking->pendakis->first(), 1, $cancelledAt, 'Pembatalan sebelum pendakian.');
-        $this->command?->info('BookingSeeder: draft dibatalkan (status 9) tersedia.');
+        foreach ($booking->pendakis as $member) {
+            $this->ensureHistory($member, 1, $cancelledAt, 'Pembatalan sebelum pendakian.');
+        }
+        $this->command?->info('BookingSeeder: draft dibatalkan (status 9, 2 pendaki) tersedia.');
     }
 
     private function seedFinished(): void
@@ -279,6 +286,9 @@ class BookingSeeder extends Seeder
                 $late ? ['Batu Lumut', 'Shelter 1'] : [],
                 $late ? ['Shelter 2'] : []
             );
+            if ($late) {
+                $this->seedResolvedSos($booking, $checkoutAt);
+            }
             $booking->update(['status_booking' => 8]);
         });
         $this->command?->info($late
@@ -376,7 +386,7 @@ class BookingSeeder extends Seeder
             return;
         }
 
-        $members = [$this->owner->biodata, $this->mainBios['mukhtada'], $this->mainBios['opi']];
+        $members = [$this->owner->biodata, $this->extraBios['denis']];
         if ($conflicts = $this->activeConflicts($members)) {
             $this->command?->warn(
                 'BookingSeeder: skenario sedang mendaki dilewati karena pendaki sudah aktif di booking lain: '.
@@ -401,16 +411,69 @@ class BookingSeeder extends Seeder
         $this->addPayment($booking, $this->today->copy()->subDays(3)->setTime(10, 30), $booking->total_pembayaran);
         $checkinAt = $start->copy()->setTime(8, 0);
 
-        foreach ($booking->pendakis as $member) {
+        $posts = app(CheckpointItineraryService::class)->route((int) $booking->gate_masuk);
+        $ascentSchedule = [
+            'Kersik Tuo' => $start->copy()->setTime(8, 15),
+            'Pintu Rimba' => $start->copy()->setTime(8, 45),
+            'Bangku Panjang' => $start->copy()->setTime(9, 15),
+            'Batu Lumut' => $start->copy()->setTime(9, 50),
+            'Pondok Panorama' => $start->copy()->setTime(10, 55),
+            'Shelter 1' => $start->copy()->setTime(12, 30),
+            'Shelter 2' => $start->copy()->setTime(15, 30),
+            'Shelter 3' => $start->copy()->setTime(17, 0),
+        ];
+
+        $ascentPosts = $posts->filter(fn (GkPost $p) => array_key_exists($p->nama, $ascentSchedule))->values();
+        $shelter3 = $ascentPosts->firstWhere('nama', 'Shelter 3');
+        $denisBioId = $this->extraBios['denis']->id;
+
+        foreach ($booking->pendakis->values() as $memberIdx => $member) {
             $member->update([
                 'tracking_phase' => 'naik',
                 'checkin_at' => $checkinAt,
             ]);
-            $this->addHistory($member, 2, $checkinAt, 'Check-in tiket.');
-            $this->addCheckpoint($booking, $member, $start->copy()->setTime(8, 30));
+            $this->ensureHistory($member, 2, $checkinAt, 'Check-in tiket.');
+
+            $offsetMinutes = $memberIdx * 2;
+            $coordOffset = $memberIdx * 0.00008;
+
+            foreach ($ascentPosts as $postIdx => $post) {
+                $at = $ascentSchedule[$post->nama]->copy()->addMinutes($offsetMinutes);
+                $this->upsertCheckpointLog($booking, $member, $post, 'naik', $at);
+
+                $battery = max(55, 96 - ($postIdx * 5) - ($memberIdx * 2));
+                $this->upsertTrackingPoint(
+                    $booking,
+                    $member,
+                    (float) $post->latitude + $coordOffset,
+                    (float) $post->longitude + $coordOffset,
+                    $post->altitude !== null ? (float) $post->altitude : 1650.0,
+                    9.5 + ($postIdx % 4),
+                    $battery,
+                    $at->copy()->addMinute()
+                );
+            }
+
+            if ($shelter3 && $member->id_bio === $denisBioId) {
+                $noteAt = $ascentSchedule['Shelter 3']->copy()->addMinutes(5);
+                $note = GkCheckpointMemberNote::updateOrCreate([
+                    'id_booking' => $booking->id,
+                    'id_pendaki' => $member->id,
+                    'id_post' => $shelter3->id,
+                    'phase' => 'naik',
+                ], [
+                    'note' => 'Kondisi stabil, istirahat di Shelter 3 sebelum persiapan summit pagi.',
+                    'version' => 1,
+                    'updated_by' => $this->owner->id,
+                ]);
+                $note->timestamps = false;
+                $note->created_at = $noteAt;
+                $note->updated_at = $noteAt;
+                $note->save();
+            }
         }
 
-        $this->command?->info('BookingSeeder: tiket sedang mendaki tersedia.');
+        $this->command?->info('BookingSeeder: tiket sedang mendaki (Kersik Tuo s.d. Shelter 3 + tracking + catatan anggota) tersedia.');
     }
 
     private function seedOverdue(): void
@@ -419,7 +482,7 @@ class BookingSeeder extends Seeder
             return;
         }
 
-        $members = array_values($this->extraBios);
+        $members = [$this->extraBios['akbar'], $this->extraBios['yoga']];
         if ($conflicts = $this->activeConflicts($members)) {
             $this->command?->warn(
                 'BookingSeeder: skenario belum check-out dilewati karena pendaki sudah aktif di booking lain: '.
@@ -443,17 +506,89 @@ class BookingSeeder extends Seeder
 
         $this->addPayment($booking, $this->today->copy()->subDays(6)->setTime(10, 0), $booking->total_pembayaran);
         $checkinAt = $start->copy()->setTime(8, 0);
+        $day2 = $start->copy()->addDay();
 
-        foreach ($booking->pendakis as $member) {
+        $posts = app(CheckpointItineraryService::class)->route((int) $booking->gate_masuk);
+        $postsByName = $posts->keyBy('nama');
+
+        $ascentSchedule = [
+            'Kersik Tuo' => $start->copy()->setTime(8, 15),
+            'Pintu Rimba' => $start->copy()->setTime(8, 45),
+            'Bangku Panjang' => $start->copy()->setTime(9, 15),
+            'Batu Lumut' => $start->copy()->setTime(9, 50),
+            'Pondok Panorama' => $start->copy()->setTime(10, 55),
+            'Shelter 1' => $start->copy()->setTime(12, 30),
+            'Shelter 2' => $start->copy()->setTime(15, 30),
+            'Shelter 3' => $start->copy()->setTime(17, 0),
+            'Batu Gantung' => $day2->copy()->setTime(4, 30),
+            'Tugu Yudha' => $day2->copy()->setTime(5, 10),
+            'Puncak Kerinci' => $day2->copy()->setTime(6, 0),
+        ];
+
+        $descentSchedule = [
+            'Tugu Yudha' => $day2->copy()->setTime(7, 15),
+            'Batu Gantung' => $day2->copy()->setTime(7, 50),
+            'Shelter 3' => $day2->copy()->setTime(8, 40),
+            'Shelter 2' => $day2->copy()->setTime(10, 30),
+        ];
+
+        $trackingStops = [
+            ['name' => 'Kersik Tuo', 'at' => $start->copy()->setTime(8, 20), 'battery' => 95],
+            ['name' => 'Shelter 1', 'at' => $start->copy()->setTime(12, 35), 'battery' => 82],
+            ['name' => 'Shelter 3', 'at' => $start->copy()->setTime(17, 10), 'battery' => 68],
+            ['name' => 'Puncak Kerinci', 'at' => $day2->copy()->setTime(6, 5), 'battery' => 54],
+            ['name' => 'Shelter 3', 'at' => $day2->copy()->setTime(8, 45), 'battery' => 46],
+            ['name' => 'Shelter 2', 'at' => $day2->copy()->setTime(10, 35), 'battery' => 40],
+        ];
+
+        foreach ($booking->pendakis->values() as $memberIdx => $member) {
             $member->update([
-                'tracking_phase' => 'naik',
+                'tracking_phase' => 'turun',
                 'checkin_at' => $checkinAt,
             ]);
-            $this->addHistory($member, 2, $checkinAt, 'Check-in tiket.');
-            $this->addCheckpoint($booking, $member, $start->copy()->setTime(8, 15));
+            $this->ensureHistory($member, 2, $checkinAt, 'Check-in tiket.');
+
+            $offsetMinutes = $memberIdx * 2;
+            $coordOffset = $memberIdx * 0.00009;
+
+            foreach ($ascentSchedule as $postName => $baseAt) {
+                $post = $postsByName->get($postName);
+                if (! $post) {
+                    continue;
+                }
+                $this->upsertCheckpointLog($booking, $member, $post, 'naik', $baseAt->copy()->addMinutes($offsetMinutes));
+            }
+
+            foreach ($descentSchedule as $postName => $baseAt) {
+                $post = $postsByName->get($postName);
+                if (! $post) {
+                    continue;
+                }
+                $this->upsertCheckpointLog($booking, $member, $post, 'turun', $baseAt->copy()->addMinutes($offsetMinutes));
+            }
+
+            foreach ($trackingStops as $stopIdx => $stop) {
+                $post = $postsByName->get($stop['name']);
+                if (! $post) {
+                    continue;
+                }
+                // Titik terakhir sedikit di atas Shelter 2 (arah Shelter 3) agar realistis di jalur turun.
+                $lat = (float) $post->latitude + $coordOffset + ($stopIdx === count($trackingStops) - 1 ? 0.0004 : 0.0);
+                $lng = (float) $post->longitude + $coordOffset;
+                $this->upsertTrackingPoint(
+                    $booking,
+                    $member,
+                    $lat,
+                    $lng,
+                    $post->altitude !== null ? (float) $post->altitude : 1650.0,
+                    11.0 + ($stopIdx % 3),
+                    max(35, $stop['battery'] - ($memberIdx * 2)),
+                    $stop['at']->copy()->addMinutes($offsetMinutes)
+                );
+            }
         }
 
-        $this->command?->info('BookingSeeder: tiket belum check-out tersedia dengan tim demo terpisah.');
+        $this->command?->info('BookingSeeder: tiket belum check-out (naik sampai Puncak, turun terhenti di Shelter 2 + tracking) tersedia.');
     }
 
     private function syncDemoPurchaseTimes(): void
@@ -517,10 +652,21 @@ class BookingSeeder extends Seeder
         $this->command?->info('BookingSeeder: draft dipesan hari ini; tiket lain H-0/H-1/H-2 sebelum masuk (06.00/06.30 WIB).');
     }
 
+    /** @return string[] */
+    private function scenarioCodes(string $scenario): array
+    {
+        $definition = self::SCENARIOS[$scenario];
+
+        return array_values(array_unique(array_filter(array_merge(
+            [$definition['code'], $definition['legacy_code']],
+            $definition['previous_codes'] ?? []
+        ))));
+    }
+
     private function assignScenarioOwner(string $scenario, User $target, ?string $oldBio = null): void
     {
         $definition = self::SCENARIOS[$scenario];
-        $booking = gk_booking::whereIn('unique_code', [$definition['code'], $definition['legacy_code']])
+        $booking = gk_booking::whereIn('unique_code', $this->scenarioCodes($scenario))
             ->lockForUpdate()->first();
         if (! $booking) return;
         if (! in_array($booking->id_user, [$this->owner->id, $target->id], true)
@@ -543,10 +689,8 @@ class BookingSeeder extends Seeder
         $definition = self::SCENARIOS[$scenario];
         $description = self::PREFIX.$definition['label'];
 
-        $booking = gk_booking::where(function ($query) use ($definition, $description): void {
-            $query->whereIn('unique_code', array_filter([
-                $definition['code'], $definition['legacy_code'], $definition['previous_code'] ?? null,
-            ]))
+        $booking = gk_booking::where(function ($query) use ($scenario, $description): void {
+            $query->whereIn('unique_code', $this->scenarioCodes($scenario))
                 ->orWhere(function ($query) use ($description): void {
                     $query->where('id_user', $this->owner->id)->where('keterangan', $description);
                 });
@@ -565,15 +709,39 @@ class BookingSeeder extends Seeder
         return $booking;
     }
 
+    /**
+     * @param  bio_pendaki[]  $members
+     */
+    private function syncScenarioMembers(gk_booking $booking, array $members): void
+    {
+        $existingBioIds = $booking->pendakis()->pluck('id_bio')->all();
+        foreach ($members as $bio) {
+            if (! in_array($bio->id, $existingBioIds, true)) {
+                $member = gk_pendaki::create([
+                    'booking_id' => $booking->id,
+                    'id_bio' => $bio->id,
+                    'usia' => $bio->tanggal_lahir ? Carbon::parse($bio->tanggal_lahir)->age : 25,
+                    'tagihan' => 0,
+                ]);
+                $member->update(['tagihan' => $this->helper->getTagihanPendaki($member)]);
+            }
+        }
+        $booking->load('pendakis.biodata');
+    }
+
     private function rescheduleBooking(gk_booking $booking, Carbon $start): void
     {
         if ($booking->pembayaran()->whereNotIn('payment_method', ['demo', 'tunai'])->exists()) {
             throw new \RuntimeException('Jadwal seeder tidak boleh mengubah pembayaran non-demo.');
         }
+        $booking->load('pendakis.biodata');
+        $wni = $booking->pendakis->filter(fn (gk_pendaki $m) => $m->biodata?->kenegaraan === 'ID')->count();
         $booking->update([
             'tanggal_masuk' => $start->toDateString(),
             'tanggal_keluar' => $start->copy()->addDays(2)->toDateString(),
             'total_hari' => 3,
+            'total_pendaki_wni' => $wni,
+            'total_pendaki_wna' => $booking->pendakis->count() - $wni,
             'data_struk' => null,
         ]);
         $total = 0;
@@ -668,33 +836,30 @@ class BookingSeeder extends Seeder
         $payment->save();
     }
 
-    private function addHistory(gk_pendaki $member, int $status, Carbon $at, string $detail): void
+    private function ensureHistory(gk_pendaki $member, int $status, Carbon $at, string $detail): void
     {
-        $history = new statusPendaki([
+        $history = statusPendaki::firstOrNew([
             'id_pendaki' => $member->id,
             'status' => $status,
-            'detail' => $detail,
         ]);
+        $history->detail = $detail;
         $history->created_at = $at;
         $history->updated_at = $at;
         $history->save();
     }
 
-    private function addCheckpoint(gk_booking $booking, gk_pendaki $member, Carbon $at): void
-    {
-        $post = GkPost::where('id_gate', $booking->gate_masuk)
-            ->where('status', true)
-            ->orderBy('urutan')
-            ->first();
-        if (! $post) {
-            return;
-        }
-
-        $log = GkCheckpointLog::firstOrCreate([
+    private function upsertCheckpointLog(
+        gk_booking $booking,
+        gk_pendaki $member,
+        GkPost $post,
+        string $phase,
+        Carbon $at
+    ): void {
+        $log = GkCheckpointLog::updateOrCreate([
+            'id_booking' => $booking->id,
             'id_pendaki' => $member->id,
             'id_post' => $post->id,
-            'id_booking' => $booking->id,
-            'phase' => 'naik',
+            'phase' => $phase,
         ], [
             'method' => 'qr',
             'latitude' => $post->latitude,
@@ -702,12 +867,78 @@ class BookingSeeder extends Seeder
             'is_manual_override' => false,
             'checked_at' => $at,
         ]);
-        if ($log->wasRecentlyCreated) {
-            $log->timestamps = false;
-            $log->created_at = $at;
-            $log->updated_at = $at;
-            $log->save();
+        $log->timestamps = false;
+        $log->created_at = $at;
+        $log->updated_at = $at;
+        $log->save();
+    }
+
+    private function upsertTrackingPoint(
+        gk_booking $booking,
+        gk_pendaki $member,
+        float $latitude,
+        float $longitude,
+        ?float $altitude,
+        float $accuracy,
+        int $batteryLevel,
+        Carbon $recordedAt
+    ): void {
+        $track = GkTracking::updateOrCreate([
+            'id_booking' => $booking->id,
+            'id_pendaki' => $member->id,
+            'recorded_at' => $recordedAt,
+        ], [
+            'latitude' => round($latitude, 8),
+            'longitude' => round($longitude, 8),
+            'altitude' => $altitude !== null ? round($altitude, 2) : null,
+            'accuracy' => round($accuracy, 2),
+            'battery_level' => $batteryLevel,
+        ]);
+        $track->timestamps = false;
+        $track->created_at = $recordedAt;
+        $track->updated_at = $recordedAt;
+        $track->save();
+    }
+
+    private function seedResolvedSos(gk_booking $booking, Carbon $checkoutAt): void
+    {
+        $sosMember = $booking->pendakis->firstWhere('id_bio', $this->mainBios['mukhtada']->id)
+            ?? $booking->pendakis->first();
+        if (! $sosMember) {
+            return;
         }
+
+        $post = GkPost::where('id_gate', $booking->gate_masuk)
+            ->where('nama', 'Shelter 2')
+            ->first()
+            ?? GkPost::where('id_gate', $booking->gate_masuk)->orderBy('urutan')->first();
+
+        $adminId = User::where('email', 'superadmin@tnks.com')->value('id')
+            ?? User::where('role', 'admin')->value('id');
+
+        $sosAt = $checkoutAt->copy()->subHours(5);
+        $resolvedAt = $checkoutAt->copy()->subHours(2);
+
+        $sos = GkSos::updateOrCreate([
+            'id_booking' => $booking->id,
+            'id_pendaki' => $sosMember->id,
+        ], [
+            'id_destinasi' => $this->destinationId,
+            'severity' => 'medium',
+            'message' => 'Kram kaki saat turun di sekitar Shelter 2, membutuhkan pendampingan turun.',
+            'latitude' => $post?->latitude ?? -1.7096,
+            'longitude' => $post?->longitude ?? 101.2675,
+            'altitude' => $post?->altitude ?? 3056,
+            'status' => 'resolved',
+            'acknowledged_by' => $adminId,
+            'resolved_by' => $adminId,
+            'resolved_at' => $resolvedAt,
+            'resolution_notes' => 'Tim ranger mendampingi pendaki turun dengan selamat hingga Pos Kersik Tuo.',
+        ]);
+        $sos->timestamps = false;
+        $sos->created_at = $sosAt;
+        $sos->updated_at = $resolvedAt;
+        $sos->save();
     }
 
     private function addPaidOverstayCharge(gk_booking $booking, gk_pendaki $member, Carbon $checkoutAt): void
@@ -758,6 +989,33 @@ class BookingSeeder extends Seeder
         $payment->save();
     }
 
+    private function ensureExtraUser(string $email, bio_pendaki $bio, ?string $legacyEmail = null): User
+    {
+        $user = User::where('email', $email)->first();
+        $legacy = $legacyEmail ? User::where('email', $legacyEmail)->first() : null;
+        if ($user && $legacy && $user->id !== $legacy->id) {
+            throw new \RuntimeException("Email {$email} sudah dipakai akun berbeda; penggantian dibatalkan.");
+        }
+        $user ??= $legacy;
+        if ($user) {
+            $user->update(['email' => $email]);
+        } else {
+            $user = User::create([
+                'email' => $email,
+                'password' => 'password',
+                'role' => 'user',
+                'gauth_type' => 'manual',
+                'id_bio' => $bio->id,
+                'email_verified_at' => now(),
+            ]);
+        }
+        if ($user->id_bio !== $bio->id) {
+            throw new \RuntimeException("Email {$email} dipakai identitas lain; perubahan dibatalkan.");
+        }
+
+        return $user;
+    }
+
     /** @return array<string, bio_pendaki> */
     private function mainBios(): array
     {
@@ -780,11 +1038,28 @@ class BookingSeeder extends Seeder
     private function extraBios(): array
     {
         $people = [
-            'bima' => [
+            'denis' => [
+                'nik' => '1234567834567353',
+                'kenegaraan' => 'ID',
+                'first_name' => 'Denis',
+                'last_name' => '',
+                'lampiran_identitas' => 'lampiran-demo-6.jpg',
+                'no_hp' => '081234567896',
+                'no_hp_darurat' => '081298765436',
+                'jenis_kelamin' => 'l',
+                'tanggal_lahir' => '1998-04-15',
+                'provinsi' => '14',
+                'kabupaten' => '276',
+                'kec' => '4730',
+                'desa' => '26624',
+                'keterangan' => 'Anggota pendakian',
+                'verified' => 'verified',
+            ],
+            'akbar' => [
                 'nik' => '1234567834567350',
                 'kenegaraan' => 'ID',
-                'first_name' => 'Bima',
-                'last_name' => 'Saputra',
+                'first_name' => 'Akbar',
+                'last_name' => '',
                 'lampiran_identitas' => 'lampiran-demo-4.jpg',
                 'no_hp' => '081234567893',
                 'no_hp_darurat' => '081298765433',
@@ -797,15 +1072,15 @@ class BookingSeeder extends Seeder
                 'keterangan' => 'Anggota pendakian',
                 'verified' => 'verified',
             ],
-            'sari' => [
+            'yoga' => [
                 'nik' => '1234567834567351',
                 'kenegaraan' => 'ID',
-                'first_name' => 'Sari',
-                'last_name' => 'Lestari',
+                'first_name' => 'Yoga',
+                'last_name' => '',
                 'lampiran_identitas' => 'lampiran-demo-5.jpg',
                 'no_hp' => '081234567894',
                 'no_hp_darurat' => '081298765434',
-                'jenis_kelamin' => 'p',
+                'jenis_kelamin' => 'l',
                 'tanggal_lahir' => '1999-07-08',
                 'provinsi' => '14',
                 'kabupaten' => '276',
@@ -818,9 +1093,15 @@ class BookingSeeder extends Seeder
 
         return collect($people)->mapWithKeys(function (array $bio, string $key): array {
             $person = bio_pendaki::firstOrCreate(['nik' => $bio['nik']], $bio);
+            $updates = [
+                'first_name' => $bio['first_name'],
+                'last_name' => $bio['last_name'],
+                'jenis_kelamin' => $bio['jenis_kelamin'],
+            ];
             if ($person->keterangan === 'Anggota demo tambahan') {
-                $person->update(['keterangan' => $bio['keterangan']]);
+                $updates['keterangan'] = $bio['keterangan'];
             }
+            $person->update($updates);
             return [$key => $person];
         })->all();
     }

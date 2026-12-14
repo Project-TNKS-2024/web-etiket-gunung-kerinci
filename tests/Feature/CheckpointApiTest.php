@@ -12,7 +12,7 @@ use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
 use Tests\TestCase;
 
-class CheckpointV2ApiTest extends TestCase
+class CheckpointApiTest extends TestCase
 {
     use RefreshDatabase;
 
@@ -75,18 +75,18 @@ class CheckpointV2ApiTest extends TestCase
 
         $this->post1 = GkPost::create([
             'nama' => 'Pos 1', 'urutan' => 1, 'latitude' => -1.70, 'longitude' => 101.26,
-            'id_gate' => $gateId, 'qr_code_value' => 'V2-POST-1', 'status' => true,
+            'id_gate' => $gateId, 'qr_code_value' => 'TRACK-POST-1', 'status' => true,
             'estimated_time_minutes' => 30, 'distance_to_next_m' => 1000,
         ]);
         $this->post2 = GkPost::create([
             'nama' => 'Pos 2', 'urutan' => 2, 'latitude' => -1.71, 'longitude' => 101.27,
-            'id_gate' => $gateId, 'qr_code_value' => 'V2-POST-2', 'status' => true,
+            'id_gate' => $gateId, 'qr_code_value' => 'TRACK-POST-2', 'status' => true,
             'estimated_time_minutes' => 30, 'distance_to_next_m' => 1000,
             'estimated_descent_time_minutes' => 40,
         ]);
         $this->summit = GkPost::create([
             'nama' => 'Puncak', 'urutan' => 3, 'latitude' => -1.72, 'longitude' => 101.28,
-            'id_gate' => $gateId, 'qr_code_value' => 'V2-SUMMIT', 'status' => true,
+            'id_gate' => $gateId, 'qr_code_value' => 'TRACK-SUMMIT', 'status' => true,
             'is_summit' => true, 'estimated_descent_time_minutes' => 50,
         ]);
     }
@@ -108,7 +108,7 @@ class CheckpointV2ApiTest extends TestCase
             $payload['pendaki_id'] = $pendakiId;
         }
 
-        return $this->postJson('/api/tracking/v2/checkpoint/qr', $payload);
+        return $this->postJson('/api/tracking/checkpoint/qr', $payload);
     }
 
     public function test_first_naik_checkin_succeeds_and_duplicate_is_rejected(): void
@@ -136,9 +136,9 @@ class CheckpointV2ApiTest extends TestCase
         $this->scan('naik', $this->post1, $otherHiker->id)->assertCreated()
             ->assertJsonPath('data.pendaki_id', $otherHiker->id)
             ->assertJsonPath('data.next_visit_key', 'naik:' . $this->post2->id);
-        $this->getJson('/api/tracking/v2/progress/' . $otherBooking->id)->assertOk()
+        $this->getJson('/api/tracking/progress/' . $otherBooking->id)->assertOk()
             ->assertJsonPath('data.hikers.0.visits.0.completed', true);
-        $this->postJson('/api/tracking/v2/checkpoint/manual', [
+        $this->postJson('/api/tracking/checkpoint/manual', [
             'pendaki_id' => $otherHiker->id, 'post_id' => $this->post2->id,
             'phase' => 'naik', 'id_client_event' => (string) Str::uuid(),
             'recorded_at' => now()->toIso8601String(), 'latitude' => -1.71, 'longitude' => 101.27,
@@ -150,7 +150,7 @@ class CheckpointV2ApiTest extends TestCase
             'pendaki_id' => $this->memberHiker->id, 'latitude' => -1.70, 'longitude' => 101.26,
         ])->assertForbidden();
         $otherLog = GkCheckpointLog::where('id_pendaki', $otherHiker->id)->where('id_post', $this->post1->id)->firstOrFail();
-        $this->deleteJson('/api/tracking/v2/checkpoint/' . $otherLog->id)->assertOk();
+        $this->deleteJson('/api/tracking/checkpoint/' . $otherLog->id)->assertOk();
         $this->assertSame(2, GkCheckpointLog::where('id_pendaki', $this->leaderHiker->id)->count());
     }
 
@@ -228,7 +228,7 @@ class CheckpointV2ApiTest extends TestCase
         $this->actingAs($this->leader, 'sanctum');
         $logId = $this->scan('naik', $this->summit)->assertCreated()->json('data.checkpoint_log_id');
 
-        $this->deleteJson('/api/tracking/v2/checkpoint/' . $logId)->assertOk()
+        $this->deleteJson('/api/tracking/checkpoint/' . $logId)->assertOk()
             ->assertJsonPath('data.tracking_phase', 'naik');
         $this->assertDatabaseHas('gk_pendakis', ['id' => $this->leaderHiker->id, 'tracking_phase' => 'naik']);
         $this->assertSame(0, GkCheckpointLog::count());
@@ -240,7 +240,7 @@ class CheckpointV2ApiTest extends TestCase
         $summitLog = $this->scan('naik', $this->summit)->assertCreated()->json('data.checkpoint_log_id');
         $this->scan('turun', $this->post2)->assertCreated();
 
-        $this->deleteJson('/api/tracking/v2/checkpoint/' . $summitLog)->assertStatus(409)
+        $this->deleteJson('/api/tracking/checkpoint/' . $summitLog)->assertStatus(409)
             ->assertJsonPath('errors.code', 'SUMMIT_HAS_DESCENT_CHECKINS');
         $this->assertSame(2, GkCheckpointLog::count());
     }
@@ -252,7 +252,7 @@ class CheckpointV2ApiTest extends TestCase
         $this->scan('naik', $this->summit)->assertCreated();
         $descentLog = $this->scan('turun', $this->post2)->assertCreated()->json('data.checkpoint_log_id');
 
-        $this->deleteJson('/api/tracking/v2/checkpoint/' . $descentLog)->assertOk();
+        $this->deleteJson('/api/tracking/checkpoint/' . $descentLog)->assertOk();
         $this->assertSame(2, GkCheckpointLog::count());
         $this->assertDatabaseHas('gk_checkpoint_logs', ['id_post' => $this->post2->id, 'phase' => 'naik']);
         $this->assertDatabaseMissing('gk_checkpoint_logs', ['id_post' => $this->post2->id, 'phase' => 'turun']);
@@ -304,7 +304,7 @@ class CheckpointV2ApiTest extends TestCase
         $this->assertSame(0, GkCheckpointLog::count());
     }
 
-    public function test_progress_v2_returns_itinerary_and_phase(): void
+    public function test_progress_returns_itinerary_and_phase(): void
     {
         $this->actingAs($this->leader, 'sanctum');
         $this->scan('naik', $this->post1)->assertCreated();
@@ -312,7 +312,7 @@ class CheckpointV2ApiTest extends TestCase
         $this->scan('naik', $this->summit)->assertCreated();
         $this->scan('turun', $this->post2)->assertCreated();
 
-        $response = $this->getJson('/api/tracking/v2/progress/' . $this->booking->id)->assertOk();
+        $response = $this->getJson('/api/tracking/progress/' . $this->booking->id)->assertOk();
         $response->assertJsonPath('data.total_posts', 3)
             ->assertJsonPath('data.total_visits', 5);
 
@@ -329,30 +329,30 @@ class CheckpointV2ApiTest extends TestCase
     {
         $this->summit->update(['is_summit' => false]);
         $this->actingAs($this->leader, 'sanctum');
-        $this->getJson('/api/tracking/v2/progress/' . $this->booking->id)->assertStatus(422)
+        $this->getJson('/api/tracking/progress/' . $this->booking->id)->assertStatus(422)
             ->assertJsonPath('errors.code', 'ROUTE_CONFIGURATION_INVALID');
     }
 
-    public function test_legacy_summit_checkin_sets_descent_and_legacy_cancel_restores_ascent(): void
+    public function test_summit_checkin_sets_descent_and_cancel_restores_ascent(): void
     {
         $this->actingAs($this->leader, 'sanctum');
         $response = $this->postJson('/api/tracking/checkpoint/qr', [
-            'qr_code_value' => $this->summit->qr_code_value,
+            'qr_code_value' => $this->summit->qr_code_value, 'phase' => 'naik', 'id_client_event' => (string) Str::uuid(), 'recorded_at' => now()->toIso8601String(),
         ])->assertCreated();
         $this->assertSame('turun', $this->leaderHiker->fresh()->tracking_phase);
         $this->deleteJson('/api/tracking/checkpoint/' . $response->json('data.checkpoint_log_id'))->assertOk();
         $this->assertSame('naik', $this->leaderHiker->fresh()->tracking_phase);
     }
 
-    public function test_legacy_manual_summit_sets_descent(): void
+    public function test_manual_summit_sets_descent(): void
     {
         $this->actingAs($this->leader, 'sanctum')->postJson('/api/tracking/checkpoint/manual', [
-            'post_id' => $this->summit->id, 'latitude' => -1.72, 'longitude' => 101.28,
+            'post_id' => $this->summit->id, 'latitude' => -1.72, 'longitude' => 101.28, 'phase' => 'naik', 'id_client_event' => (string) Str::uuid(), 'recorded_at' => now()->toIso8601String(),
         ])->assertCreated();
         $this->assertSame('turun', $this->leaderHiker->fresh()->tracking_phase);
     }
 
-    public function test_legacy_cancel_of_v2_summit_restores_ascent_and_blocks_after_descent(): void
+    public function test_cancel_summit_restores_ascent_and_blocks_after_descent(): void
     {
         $this->actingAs($this->leader, 'sanctum');
         $logId = $this->scan('naik', $this->summit)->assertCreated()->json('data.checkpoint_log_id');
@@ -369,7 +369,7 @@ class CheckpointV2ApiTest extends TestCase
         $this->actingAs($this->leader, 'sanctum');
         $logId = $this->scan('naik', $this->summit)->assertCreated()->json('data.checkpoint_log_id');
         $staleLog = GkCheckpointLog::findOrFail($logId);
-        $this->deleteJson('/api/tracking/v2/checkpoint/' . $logId)->assertOk();
+        $this->deleteJson('/api/tracking/checkpoint/' . $logId)->assertOk();
         $newLogId = $this->scan('naik', $this->summit)->assertCreated()->json('data.checkpoint_log_id');
         try {
             app(\App\Services\CheckpointVisitService::class)->cancel($staleLog, $this->leaderHiker);
@@ -390,12 +390,12 @@ class CheckpointV2ApiTest extends TestCase
         $this->scan('turun', $this->post2, null, null, '2026-10-16T07:58:00+07:00')->assertCreated();
     }
 
-    public function test_progress_loads_hiker_names_in_one_query_for_both_api_versions(): void
+    public function test_progress_loads_hiker_names_in_one_query(): void
     {
         $this->actingAs($this->leader, 'sanctum');
         DB::enableQueryLog();
         try {
-            foreach (['/api/tracking/progress/', '/api/tracking/v2/progress/'] as $path) {
+            foreach (['/api/tracking/progress/'] as $path) {
                 DB::flushQueryLog();
                 $this->getJson($path . $this->booking->id)->assertOk();
                 $nameQueries = collect(DB::getQueryLog())
@@ -407,16 +407,16 @@ class CheckpointV2ApiTest extends TestCase
         }
     }
 
-    public function test_legacy_progress_still_returns_ascent_only(): void
+    public function test_progress_reports_ascent_counts(): void
     {
         $this->actingAs($this->leader, 'sanctum');
         $this->scan('naik', $this->post1)->assertCreated();
 
         $response = $this->getJson('/api/tracking/progress/' . $this->booking->id)->assertOk();
         $hikers = collect($response->json('data.hikers'))->keyBy('pendaki_id');
-        // Endpoint lama tetap memakai bentuk "completed/total/percentage" naik.
-        $this->assertSame(1, $hikers[$this->leaderHiker->id]['completed']);
-        $this->assertSame(3, $hikers[$this->leaderHiker->id]['total']);
+        // Progres naik mencatat jumlah kunjungan yang selesai.
+        $this->assertSame(1, $hikers[$this->leaderHiker->id]['ascent_progress']['completed']);
+        $this->assertSame(3, $hikers[$this->leaderHiker->id]['ascent_progress']['total']);
     }
 
     public function test_sequential_checkins_leave_no_skipped_visit(): void
@@ -483,7 +483,7 @@ class CheckpointV2ApiTest extends TestCase
         $this->assertSame('completed', $visits['turun:' . $this->post2->id]['status']);
         $this->assertSame('turun:' . $this->post1->id, $this->leaderHikerProgress()['next_visit_key']);
 
-        $this->deleteJson('/api/tracking/v2/checkpoint/' . $furthestDescent)->assertOk();
+        $this->deleteJson('/api/tracking/checkpoint/' . $furthestDescent)->assertOk();
 
         $visits = collect($this->leaderVisits())->keyBy('visit_key');
         $this->assertSame('upcoming', $visits['turun:' . $post3->id]['status']);
@@ -535,13 +535,13 @@ class CheckpointV2ApiTest extends TestCase
         return [
             GkPost::create([
                 'nama' => 'Pos 3', 'urutan' => 3, 'latitude' => -1.73, 'longitude' => 101.29,
-                'id_gate' => $this->booking->gate_masuk, 'qr_code_value' => 'V2-POST-3', 'status' => true,
+                'id_gate' => $this->booking->gate_masuk, 'qr_code_value' => 'TRACK-POST-3', 'status' => true,
                 'estimated_time_minutes' => 30, 'distance_to_next_m' => 1000,
                 'estimated_descent_time_minutes' => 40,
             ]),
             GkPost::create([
                 'nama' => 'Pos 4', 'urutan' => 4, 'latitude' => -1.74, 'longitude' => 101.30,
-                'id_gate' => $this->booking->gate_masuk, 'qr_code_value' => 'V2-POST-4', 'status' => true,
+                'id_gate' => $this->booking->gate_masuk, 'qr_code_value' => 'TRACK-POST-4', 'status' => true,
                 'estimated_time_minutes' => 30, 'distance_to_next_m' => 1000,
                 'estimated_descent_time_minutes' => 40,
             ]),
@@ -550,7 +550,7 @@ class CheckpointV2ApiTest extends TestCase
 
     private function leaderVisits(): array
     {
-        $response = $this->getJson('/api/tracking/v2/progress/' . $this->booking->id)->assertOk();
+        $response = $this->getJson('/api/tracking/progress/' . $this->booking->id)->assertOk();
         $hikers = collect($response->json('data.hikers'))->keyBy('pendaki_id');
 
         return $hikers[$this->leaderHiker->id]['visits'];
@@ -558,7 +558,7 @@ class CheckpointV2ApiTest extends TestCase
 
     private function leaderHikerProgress(): array
     {
-        $response = $this->getJson('/api/tracking/v2/progress/' . $this->booking->id)->assertOk();
+        $response = $this->getJson('/api/tracking/progress/' . $this->booking->id)->assertOk();
         $hikers = collect($response->json('data.hikers'))->keyBy('pendaki_id');
 
         return $hikers[$this->leaderHiker->id];

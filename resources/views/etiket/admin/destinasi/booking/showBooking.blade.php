@@ -232,7 +232,7 @@
                <tr>
                   <td>{{$pendaki->biodata->first_name . ' ' .$pendaki->biodata->last_name}}</td>
                   <td>{{$pendaki->usia}}</td>
-                  <td>{{$pendaki->biodata->kenegaraan == 'ID' ? '(WNI) Indonesia' : '(WNA) '.$pendaki->biodata->dataNegara->name }}</td>
+                  <td>{{$pendaki->biodata->kenegaraan == 'ID' ? '(WNI) Indonesia' : '(WNA) ' . ($pendaki->biodata->dataNegara?->name ?? $pendaki->biodata->kenegaraan) }}</td>
                   <td>{{$pendaki->biodata->jenis_kelamin=='l' ? 'Laki - laki' : 'Perempuan' }}</td>
                   <td>
                      <div class="form-check">
@@ -250,9 +250,13 @@
                      </div>
                   </td>
                   <td>
+                     @if ($pendaki->biodata?->user)
                      <a href="{{route('admin.master.pengunjung.biodata', ['id' => $pendaki->biodata->user->id])}}" class="btn btn-sm btn-warning">
                         <i class="fa-solid fa-eye"></i>
                      </a>
+                     @else
+                     <span class="badge text-bg-secondary">Tanpa Akun</span>
+                     @endif
                   </td>
                </tr>
                @endforeach
@@ -291,6 +295,202 @@
 
    </div>
 </div>
+
+@if (isset($checkpointAttendance))
+<div class="card">
+   <div class="card-header d-flex justify-content-between align-items-center flex-wrap gap-2">
+      <h5 class="mb-0"><b>Riwayat Kehadiran Per Pos</b></h5>
+      <span class="badge text-bg-primary">
+         {{ $checkpointAttendance['recorded_count'] }}/{{ $checkpointAttendance['total_slots'] }} tercatat
+      </span>
+   </div>
+   <div class="card-body">
+      <div class="alert alert-light border small text-muted mb-3">
+         Status <b>Belum tercatat</b> menandakan belum ada catatan check-in yang masuk ke server untuk pos dan fase tersebut (tidak otomatis berarti pendaki tidak hadir). Catatan atau check-in offline yang belum tersinkron dari perangkat ketua belum tampil di halaman ini.
+      </div>
+
+      @if (empty($checkpointAttendance['rows']))
+         <p class="text-muted mb-0">Belum ada daftar pos jalur atau riwayat kehadiran untuk pendakian ini.</p>
+      @else
+         <div class="row g-2 align-items-end mb-3" id="checkpointAttendanceFilters">
+            <div class="col-12 col-sm-6 col-md-3">
+               <label for="filterAttendancePost" class="form-label form-label-sm mb-1">Filter Pos</label>
+               <select id="filterAttendancePost" class="form-select form-select-sm">
+                  <option value="">Semua Pos</option>
+                  @foreach ($checkpointAttendance['posts'] as $postOption)
+                     <option value="{{ $postOption['id'] }}">{{ $postOption['name'] }}</option>
+                  @endforeach
+               </select>
+            </div>
+            <div class="col-6 col-sm-6 col-md-2">
+               <label for="filterAttendancePhase" class="form-label form-label-sm mb-1">Filter Fase</label>
+               <select id="filterAttendancePhase" class="form-select form-select-sm">
+                  <option value="">Semua Fase</option>
+                  <option value="naik">Naik</option>
+                  <option value="turun">Turun</option>
+               </select>
+            </div>
+            <div class="col-6 col-sm-6 col-md-3">
+               <label for="filterAttendancePendaki" class="form-label form-label-sm mb-1">Filter Anggota</label>
+               <select id="filterAttendancePendaki" class="form-select form-select-sm">
+                  <option value="">Semua Anggota</option>
+                  @foreach ($checkpointAttendance['pendakis'] as $pendakiOption)
+                     <option value="{{ $pendakiOption['id'] }}">{{ $pendakiOption['name'] }}</option>
+                  @endforeach
+               </select>
+            </div>
+            <div class="col-6 col-sm-6 col-md-2">
+               <label for="filterAttendanceStatus" class="form-label form-label-sm mb-1">Filter Status</label>
+               <select id="filterAttendanceStatus" class="form-select form-select-sm">
+                  <option value="">Semua Status</option>
+                  <option value="hadir">Hadir</option>
+                  <option value="belum_tercatat">Belum tercatat</option>
+               </select>
+            </div>
+            <div class="col-6 col-sm-12 col-md-2 d-flex justify-content-md-end">
+               <button type="button" id="resetAttendanceFilters" class="btn btn-outline-secondary btn-sm w-100">Reset Filter</button>
+            </div>
+         </div>
+
+         <div class="small text-muted mb-2" id="checkpointAttendanceCount">
+            Menampilkan {{ count($checkpointAttendance['rows']) }} dari {{ count($checkpointAttendance['rows']) }} baris
+         </div>
+
+         <div class="table-responsive" style="max-height: 480px; overflow-y: auto;">
+            <table class="table table-bordered table-sm align-middle mb-0" id="checkpointAttendanceTable">
+               <thead class="table-light sticky-top">
+                  <tr>
+                     <th>Pos &amp; Fase</th>
+                     <th>Anggota</th>
+                     <th>Status</th>
+                     <th>Waktu</th>
+                     <th>Metode</th>
+                     <th>Catatan</th>
+                  </tr>
+               </thead>
+               <tbody>
+                  @foreach ($checkpointAttendance['rows'] as $row)
+                     <tr class="checkpoint-attendance-row"
+                         data-post-id="{{ $row['post_id'] }}"
+                         data-phase="{{ $row['phase'] }}"
+                         data-pendaki-id="{{ $row['pendaki_id'] }}"
+                         data-status="{{ $row['is_recorded'] ? 'hadir' : 'belum_tercatat' }}">
+                        <td>
+                           <div class="fw-semibold">
+                              {{ $row['post_name'] }}
+                              @if ($row['is_summit'])
+                                 <span class="badge text-bg-warning ms-1">Puncak</span>
+                              @endif
+                           </div>
+                           <span class="badge {{ $row['phase'] === 'turun' ? 'text-bg-primary' : 'text-bg-secondary' }}">
+                              {{ $row['phase_label'] }}
+                           </span>
+                        </td>
+                        <td>{{ $row['pendaki_name'] }}</td>
+                        <td>
+                           @if ($row['is_recorded'])
+                              <span class="badge text-bg-success">Hadir</span>
+                           @else
+                              <span class="badge text-bg-light text-dark border">Belum tercatat</span>
+                           @endif
+                        </td>
+                        <td>
+                           @if ($row['checked_at'])
+                              {{ $row['checked_at']->copy()->setTimezone(config('app.timezone'))->format('d/m/Y H:i') }} WIB
+                           @else
+                              <span class="text-muted">-</span>
+                           @endif
+                        </td>
+                        <td>
+                           @if ($row['method_label'])
+                              <span class="badge text-bg-info">{{ $row['method_label'] }}</span>
+                              @if ($row['is_manual_override'])
+                                 <span class="badge text-bg-warning">Override</span>
+                              @endif
+                           @else
+                              <span class="text-muted">-</span>
+                           @endif
+                        </td>
+                        <td>
+                           @if ($row['note'])
+                              <div>{{ $row['note'] }}</div>
+                              @if ($row['note_updated_by'] || $row['note_updated_at'])
+                                 <small class="text-muted">
+                                    {{ $row['note_updated_by'] ?? '-' }}@if ($row['note_updated_at']) · {{ $row['note_updated_at']->copy()->setTimezone(config('app.timezone'))->format('d/m/Y H:i') }} WIB @endif
+                                 </small>
+                              @endif
+                           @else
+                              <span class="text-muted">-</span>
+                           @endif
+                        </td>
+                     </tr>
+                  @endforeach
+               </tbody>
+            </table>
+         </div>
+         <p class="text-muted small mt-2 mb-0 d-none" id="checkpointAttendanceEmptyFilter">
+            Tidak ada baris yang cocok dengan filter yang dipilih.
+         </p>
+      @endif
+   </div>
+</div>
+@endif
+
+@if (isset($checkpointNotes))
+<div class="card">
+   <div class="card-header d-flex justify-content-between align-items-center">
+      <h5 class="mb-0"><b>Catatan Anggota Per Pos</b></h5>
+      <span class="badge text-bg-info">{{ $checkpointNotes->count() }} catatan</span>
+   </div>
+   <div class="card-body">
+      @if ($checkpointNotes->isEmpty())
+         <p class="text-muted mb-0">Belum ada catatan anggota per pos untuk pendakian ini.</p>
+      @else
+         <div class="table-responsive">
+            <table class="table table-bordered table-sm align-middle mb-0">
+               <thead class="table-light">
+                  <tr>
+                     <th>Pos &amp; Fase</th>
+                     <th>Anggota</th>
+                     <th>Kehadiran di Pos</th>
+                     <th>Catatan</th>
+                     <th>Dicatat Oleh &amp; Waktu</th>
+                  </tr>
+               </thead>
+               <tbody>
+                  @foreach ($checkpointNotes as $memberNote)
+                     @php
+                        $hadirDiPos = !empty($checkpointAttendanceKeys["{$memberNote->id_pendaki}:{$memberNote->id_post}:{$memberNote->phase}"]);
+                     @endphp
+                     <tr>
+                        <td>
+                           <div class="fw-semibold">{{ $memberNote->post?->nama ?? ('Pos #' . $memberNote->id_post) }}</div>
+                           <span class="badge {{ $memberNote->phase === 'turun' ? 'text-bg-primary' : 'text-bg-secondary' }}">
+                              {{ ucfirst($memberNote->phase) }}
+                           </span>
+                        </td>
+                        <td>{{ $memberNote->pendaki?->fullName ?? '-' }}</td>
+                        <td>
+                           @if ($hadirDiPos)
+                              <span class="badge text-bg-success">Hadir</span>
+                           @else
+                              <span class="badge text-bg-light text-dark border">Belum tercatat</span>
+                           @endif
+                        </td>
+                        <td>{{ $memberNote->note }}</td>
+                        <td>
+                           <div>{{ $memberNote->updatedBy?->name ?? '-' }}</div>
+                           <small class="text-muted">{{ $memberNote->updated_at ? $memberNote->updated_at->copy()->setTimezone(config('app.timezone'))->format('d/m/Y H:i') . ' WIB' : '-' }}</small>
+                        </td>
+                     </tr>
+                  @endforeach
+               </tbody>
+            </table>
+         </div>
+      @endif
+   </div>
+</div>
+@endif
 
 @if ($booking->status_booking >= 4 && $booking->status_booking <= 8)
 @php
@@ -707,6 +907,59 @@ if (checkoutForm) {
       }
    });
 }
+
+// Filter tabel Riwayat Kehadiran Per Pos (client-side).
+(function () {
+   const postSelect = document.getElementById('filterAttendancePost');
+   const phaseSelect = document.getElementById('filterAttendancePhase');
+   const pendakiSelect = document.getElementById('filterAttendancePendaki');
+   const statusSelect = document.getElementById('filterAttendanceStatus');
+   const resetBtn = document.getElementById('resetAttendanceFilters');
+   const countEl = document.getElementById('checkpointAttendanceCount');
+   const emptyEl = document.getElementById('checkpointAttendanceEmptyFilter');
+   const rows = Array.from(document.querySelectorAll('#checkpointAttendanceTable tbody tr.checkpoint-attendance-row'));
+
+   if (!postSelect || rows.length === 0) return;
+
+   function applyFilters() {
+      const postVal = postSelect.value;
+      const phaseVal = phaseSelect.value;
+      const pendakiVal = pendakiSelect.value;
+      const statusVal = statusSelect.value;
+      let visible = 0;
+
+      rows.forEach(row => {
+         const match =
+            (!postVal || row.dataset.postId === postVal) &&
+            (!phaseVal || row.dataset.phase === phaseVal) &&
+            (!pendakiVal || row.dataset.pendakiId === pendakiVal) &&
+            (!statusVal || row.dataset.status === statusVal);
+         row.classList.toggle('d-none', !match);
+         if (match) visible++;
+      });
+
+      if (countEl) {
+         countEl.textContent = `Menampilkan ${visible} dari ${rows.length} baris`;
+      }
+      if (emptyEl) {
+         emptyEl.classList.toggle('d-none', visible > 0);
+      }
+   }
+
+   [postSelect, phaseSelect, pendakiSelect, statusSelect].forEach(el => {
+      if (el) el.addEventListener('change', applyFilters);
+   });
+
+   if (resetBtn) {
+      resetBtn.addEventListener('click', function () {
+         postSelect.value = '';
+         phaseSelect.value = '';
+         pendakiSelect.value = '';
+         statusSelect.value = '';
+         applyFilters();
+      });
+   }
+})();
 
 // Catat pembayaran biaya tambahan.
 document.querySelectorAll('.btn-catat-pembayaran').forEach(btn => {

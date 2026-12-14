@@ -1,22 +1,22 @@
-# Kontrak implementasi checkpoint naik–turun TNKS (v2)
+# Kontrak implementasi checkpoint naik–turun TNKS 
 
 Dokumen kontrak implementasi. Dibuat 16 Oktober 2026 dari spesifikasi
 `Rencana implementasi checkpoint naik–turun TNKS` setelah audit workspace.
-Dokumen ini mendefinisikan kontrak API v2, pemetaan segmen, aturan fase, dan
+Dokumen ini mendefinisikan kontrak API, pemetaan segmen, aturan fase, dan
 inventaris file/risiko aktual. Implementasi mengikuti tahap A–G.
 
 ## 1. Keputusan URI dan grup route
 
-Route v2 hidup di bawah prefix `api/tracking/v2` (konsisten dengan prefix
-`api/tracking` yang sudah ada). Semua endpoint dilindungi `auth:sanctum`.
+Route hidup di bawah prefix `api/tracking`. Semua endpoint dilindungi `auth:sanctum`.
 
 | Metode | URI | Aksi |
 |---|---|---|
-| GET | `/api/tracking/v2/posts/{gate_id}` | Konfigurasi pos + `is_summit` + durasi turun |
-| POST | `/api/tracking/v2/checkpoint/qr` | Check-in QR (naik/turun) |
-| POST | `/api/tracking/v2/checkpoint/manual` | Check-in manual (naik/turun) |
-| GET | `/api/tracking/v2/progress/{booking_id}` | Itinerary + progres per pendaki |
-| DELETE | `/api/tracking/v2/checkpoint/{checkpoint_log_id}` | Pembatalan dengan aturan baru |
+| GET | `/api/tracking/posts/{gate_id}` | Konfigurasi pos + `is_summit` + durasi turun |
+| POST | `/api/tracking/checkpoint/qr` | Check-in QR (naik/turun) |
+| POST | `/api/tracking/checkpoint/manual` | Check-in manual (naik/turun) |
+| POST | `/api/tracking/member-note` | Simpan catatan anggota sebelum check-in |
+| GET | `/api/tracking/progress/{booking_id}` | Itinerary + progres per pendaki |
+| DELETE | `/api/tracking/checkpoint/{checkpoint_log_id}` | Pembatalan dengan aturan baru |
 
 GPS detection (`POST /api/tracking/checkpoint/gps`) dipakai ulang: responsnya
 tentang pos fisik, tidak bergantung fase.
@@ -27,14 +27,14 @@ tentang pos fisik, tidak bergantung fase.
 - `visit_order` = urutan itinerary penuh (1..2N-1), bukan `urutan` pos fisik.
 - Puncak hanya memakai `visit_key` fase `naik`; tidak ada `turun:<puncak>`.
 - Identitas lintas pendaki (log/DB): `booking_id + id_pendaki + id_post + phase`.
-- `client_event_id` (UUID) dibuat sekali di mobile saat menyimpan event, dipakai
+- `id_client_event` (UUID) dibuat sekali di mobile saat menyimpan event, dipakai
   ulang pada semua retry; unik untuk nilai terisi.
 
 ### GPS pendamping checkpoint — 25 Oktober 2026
 
-QR/manual v2 menyimpan koordinat diri ke `gk_tracking` dalam transaksi yang sama
+QR/manual menyimpan koordinat diri ke `gk_tracking` dalam transaksi yang sama
 dengan checkpoint. Jika salah satu penyimpanan gagal, keduanya dibatalkan. Replay
-`client_event_id` yang sama mengembalikan hasil canonical tanpa titik GPS baru.
+`id_client_event` yang sama mengembalikan hasil canonical tanpa titik GPS baru.
 Hanya check-in diri dengan latitude dan longitude lengkap yang menghasilkan titik;
 kehadiran anggota yang diwakili ketua tidak membuat lokasi anggota dari GPS ketua.
 
@@ -97,53 +97,16 @@ tujuan. Pos `skipped` tidak menambah angka `completed` pada progres.
 | `CLIENT_EVENT_CONFLICT` | 409 | UUID dipakai payload berbeda |
 | `ROUTE_CONFIGURATION_INVALID` | 422 | Jalur/puncak tidak valid |
 
-Replay `client_event_id` identik → 200 + record canonical + `idempotent=true`.
+Replay `id_client_event` identik → 200 + record canonical + `idempotent=true`.
 
-## 4. Inventaris file aktual (hasil audit 16 Okt 2026)
+## 4. Penerapan dan rilis
 
-### Backend (`web-etiket-gunung-kerinci`)
+QR dan manual mewajibkan `phase` (`naik` atau `turun`), `id_client_event` UUID,
+dan `recorded_at` ISO-8601. QR membutuhkan `qr_code_value`; manual membutuhkan
+`post_id`, `latitude`, dan `longitude`. Kirim `pendaki_id` untuk memilih anggota.
+Catatan memakai `id_pendaki`, `id_post`, `phase`, dan `note`.
 
-Konsumen checkpoint saat ini HANYA `CheckpointController` + `CheckpointTimelineService`
-+ model `GkCheckpointLog`/`GkPost` + test. Admin monitoring (`MonitoringController`)
-memakai `gk_tracking`, bukan `gk_checkpoint_logs`, jadi tidak terdampak persentase.
-
-- `app/Http/Controllers/API/CheckpointController.php` — QR/manual/cancel/posts/progress (v1).
-- `app/Services/CheckpointTimelineService.php` — timeline naik satu arah.
-- `app/Models/GkCheckpointLog.php` — belum ada `phase`/`client_event_id`.
-- `app/Models/GkPost.php`, `app/Models/gk_pendaki.php`.
-- `database/migrations/72_gk_checkpoint_logs.php` — unique `unique_checkin` (3 kolom).
-- `database/migrations/70_gk_posts.php`, `77_add_demo_info_to_gk_posts.php`.
-- `database/seeders/TrailPostSeeder.php` — demo; Puncak Kerinci = urutan terakhir.
-- `routes/api/routeTracking.php` — route v1.
-- Tests: `CheckpointAttendanceApiTest.php`, `TrailPostInfoApiTest.php`,
-  `EmergencyTrackingApiTest.php`, `Unit/CheckpointTimelineServiceTest.php`.
-
-Branch: `satria-bahari` (ahead 9 commit). Ada file tak terlacak (_chk.php, _db.php,
-_e2e.sh, _newman_*, _tnks.json) — TIDAK disentuh.
-
-### Mobile (`mobile-gunung-kerinci`)
-
-- `model/` TrackingPostResponse, TrackingProgressResponse, CheckpointQrRequest/Response,
-  ManualCheckInRequest/Response, CancelCheckpointResponse.
-- `network/ApiService.kt` — endpoint v1.
-- `data/local/TnksDatabase.kt` versi 11 (jarak), `checkpoint/CheckpointLogEntity`+DAO,
-  `TrackingPostEntity`+DAO.
-- `data/repository/TrackingRepository.kt`, CheckpointQrRepository, ManualCheckInRepository,
-  TrackingProgressRepository.
-- `data/sync/CheckpointSyncWorker.kt` (409 = sukses — WAJIB diperbaiki), SyncScheduler,
-  SyncStatus, SyncDefaults.
-- `ui/pelacakan_jejak/` PelacakanJejakViewModel (himpunan `completedPostIds`),
-  JejakUiModels, JejakTimelineMapper, TrackingPostUiMapper, TrackingProgressUiMapper,
-  LocationDetailUiMapper, PelacakanJejakScreen, PelacakanJejakLocationDetailScreen.
-
-Branch: `satria-bahari` (ahead 4 commit). Perubahan lokal belum commit (jarak/estimasi
-dari pekerjaan sebelumnya) + `LocationDetailDistanceTest.kt` tak terlacak — DIJAGA,
-bukan dianggap hasil pekerjaan baru. Migrasi Room berikutnya = 12.
-
-## 5. Risiko dan keputusan desain
-
-- Rollback setelah ada log turun tidak sederhana (index 3 kolom lama bisa gagal) —
-  didokumentasikan, tidak menghapus log turun otomatis.
-- Konfigurasi jalur harus tepat satu puncak aktif di urutan terakhir; bila tidak,
-  itinerary mengembalikan `ROUTE_CONFIGURATION_INVALID`. Penamaan hanya untuk backfill.
-- Legacy v1 tetap proyeksi naik; request tanpa `phase` diperlakukan naik.
+Backend dan APK baru harus dirilis terkoordinasi: alamat berprefix `/api/tracking/v2`
+tidak lagi tersedia. Data dan antrean lama tetap mempertahankan identitas event.
+Konfigurasi jalur harus memiliki tepat satu puncak aktif di urutan terakhir.
+Rollback setelah mencatat fase turun memerlukan penanganan data yang hati-hati.
